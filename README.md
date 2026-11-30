@@ -1,6 +1,6 @@
 # Legion Console
 
-Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. Live GPU utilization is pending.
+Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. The dashboard also shows the active Linux power profile and battery conservation status when available. Live GPU utilization is pending.
 
 ## Build and run
 

@@ -16,6 +16,8 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSettings>
 #include <QSysInfo>
@@ -23,6 +25,8 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+
+#include <optional>
 
 namespace {
 
@@ -53,6 +57,61 @@ QString diagnostics(bool simulated)
             ? QObject::tr("Detected") : QObject::tr("Not detected")),
         QObject::tr("legion_cli: %1").arg(cli.isEmpty() ? QObject::tr("Not found on PATH") : cli)
     }.join(QLatin1Char('\n'));
+}
+
+struct PowerStatus {
+    QString profile;
+    QString conservation;
+};
+
+struct DashboardSample {
+    legion::Snapshot telemetry;
+    std::optional<PowerStatus> power;
+};
+
+QByteArray queryLegion(const QString &cli, const QString &argument)
+{
+    QProcess process;
+    process.setProgram(cli);
+    process.setArguments({argument});
+    process.start();
+    if (!process.waitForStarted(250) || !process.waitForFinished(750)) {
+        process.kill();
+        process.waitForFinished(250);
+        return {};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return {};
+    return process.readAllStandardOutput().trimmed();
+}
+
+PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario)
+{
+    const auto unavailable = QObject::tr("Unavailable");
+    const auto enabled = QObject::tr("Enabled");
+    const auto disabled = QObject::tr("Disabled");
+    if (simulated) {
+        if (scenario == legion::Scenario::Normal)
+            return {QObject::tr("Balanced"), enabled};
+        return {unavailable, unavailable};
+    }
+
+    QFile profileFile(QStringLiteral("/sys/firmware/acpi/platform_profile"));
+    QString profile;
+    if (profileFile.open(QIODevice::ReadOnly))
+        profile = QString::fromUtf8(profileFile.read(4096)).trimmed();
+
+    auto conservation = unavailable;
+    const auto cli = QStandardPaths::findExecutable(QStringLiteral("legion_cli"));
+    const QRegularExpression advertised(QStringLiteral(R"((?:^|[,{\s])batteryconservation-status(?:$|[,}\s]))"));
+    if (!cli.isEmpty() && advertised.match(QString::fromUtf8(queryLegion(cli, "--help"))).hasMatch()) {
+        const auto value = queryLegion(cli, "batteryconservation-status");
+        if (value == "True")
+            conservation = enabled;
+        else if (value == "False")
+            conservation = disabled;
+    }
+    return {profile.isEmpty() ? unavailable : profile, conservation};
 }
 
 QString format(legion::Reading reading, const QString &unit)
@@ -177,25 +236,39 @@ int main(int argc, char **argv)
         values[i]->setAccessibleName(names[i]);
         form->addRow(names[i], values[i]);
     }
+    auto *profile = new QLabel(QObject::tr("Waiting for data"));
+    auto *conservation = new QLabel(QObject::tr("Waiting for data"));
+    profile->setTextFormat(Qt::PlainText);
+    form->addRow(QObject::tr("Power profile"), profile);
+    form->addRow(QObject::tr("Battery conservation"), conservation);
     layout->addLayout(form);
     layout->addStretch();
 
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
-    QFutureWatcher<legion::Snapshot> watcher;
+    QFutureWatcher<DashboardSample> watcher;
     bool polling = false;
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
-        const auto snapshot = watcher.result();
-        history->record(snapshot);
+        const auto sample = watcher.result();
+        history->record(sample.telemetry);
+        if (sample.power) {
+            profile->setText(sample.power->profile);
+            conservation->setText(sample.power->conservation);
+        }
         polling = false;
         for (std::size_t i = 0; i < values.size(); ++i)
-            values[i]->setText(format(snapshot[i], units[i]));
+            values[i]->setText(format(sample.telemetry[i], units[i]));
     });
     const auto refresh = [&] {
         if (!polling) {
             polling = true;
             watcher.setFuture(QtConcurrent::run([&] {
-                return simulated ? legion::simulate(tick++, scenario) : linuxTelemetry.sample();
+                const auto currentTick = tick++;
+                DashboardSample sample{simulated ? legion::simulate(currentTick, scenario)
+                                                 : linuxTelemetry.sample(), std::nullopt};
+                if (currentTick % 10 == 0)
+                    sample.power = readPowerStatus(simulated, scenario);
+                return sample;
             }));
         }
     };
