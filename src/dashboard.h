@@ -11,6 +11,9 @@ class QPushButton;
 class QVBoxLayout;
 class ReadingBar;
 
+enum class ConsoleAppearance { System, Light, Dark };
+enum class OverviewPanel : std::size_t { Processor, Thermals, Graphics, Power, Count };
+
 class Dashboard final : public QWidget {
 public:
     explicit Dashboard(const QString &source, QWidget *parent = nullptr);
@@ -18,6 +21,7 @@ public:
     void updatePower(const QString &profile, const QString &conservation);
     QPushButton *conservationButton() const;
     void showConservationResult(const QString &text);
+    void setPanelVisible(OverviewPanel panel, bool visible);
 
 private:
     struct GpuView {
@@ -27,6 +31,7 @@ private:
         ReadingBar *vram;
     };
 
+    std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     Gauge *cpu_;
     Gauge *ram_;
     std::array<Gauge *, 3> fans_;
@@ -46,4 +51,4 @@ private:
     QLabel *conservationResult_;
 };
 
-void applyConsoleTheme(QWidget &window);
+void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance);

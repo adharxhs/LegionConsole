@@ -10,6 +10,9 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QClipboard>
 #include <QDir>
 #include <QDBusConnection>
@@ -197,7 +200,7 @@ int main(int argc, char **argv)
     QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
-    applyConsoleTheme(window);
+
     auto *dashboard = new Dashboard(simulated
         ? QObject::tr("Simulation · %1").arg(mode)
         : QObject::tr("Live telemetry"));
@@ -226,6 +229,55 @@ int main(int argc, char **argv)
         QApplication::clipboard()->setText(report->toPlainText());
     });
     tabs->addTab(diagnosticPage, QObject::tr("Diagnostics"));
+    auto *preferences = new QWidget(tabs);
+    auto *preferenceLayout = new QFormLayout(preferences);
+    preferenceLayout->setContentsMargins(24, 20, 24, 24);
+    auto *appearance = new QComboBox;
+    appearance->addItem(QObject::tr("Follow system"), int(ConsoleAppearance::System));
+    appearance->addItem(QObject::tr("Light"), int(ConsoleAppearance::Light));
+    appearance->addItem(QObject::tr("Dark"), int(ConsoleAppearance::Dark));
+    const int savedAppearance = settings.value("appearance/theme", int(ConsoleAppearance::Dark)).toInt();
+    const int appearanceIndex = appearance->findData(savedAppearance);
+    appearance->setCurrentIndex(appearanceIndex < 0 ? appearance->findData(int(ConsoleAppearance::Dark))
+                                                   : appearanceIndex);
+    preferenceLayout->addRow(QObject::tr("Appearance"), appearance);
+    const auto applyAppearance = [&] {
+        applyConsoleTheme(window, static_cast<ConsoleAppearance>(appearance->currentData().toInt()));
+    };
+    applyAppearance();
+    QObject::connect(appearance, &QComboBox::currentIndexChanged, preferences, [&] {
+        applyAppearance();
+        if (!simulated)
+            settings.setValue("appearance/theme", appearance->currentData());
+    });
+
+    struct PanelPreference {
+        OverviewPanel panel;
+        const char *key;
+        QString name;
+    };
+    const std::array panels{
+        PanelPreference{OverviewPanel::Processor, "overview/processor", QObject::tr("Processor and memory")},
+        PanelPreference{OverviewPanel::Thermals, "overview/thermals", QObject::tr("Thermals")},
+        PanelPreference{OverviewPanel::Graphics, "overview/graphics", QObject::tr("Graphics")},
+        PanelPreference{OverviewPanel::Power, "overview/power", QObject::tr("Power")}
+    };
+    auto *panelOptions = new QWidget(preferences);
+    auto *panelLayout = new QVBoxLayout(panelOptions);
+    panelLayout->setContentsMargins(0, 0, 0, 0);
+    for (const auto &panel : panels) {
+        auto *visible = new QCheckBox(panel.name, panelOptions);
+        visible->setChecked(settings.value(panel.key, true).toBool());
+        dashboard->setPanelVisible(panel.panel, visible->isChecked());
+        QObject::connect(visible, &QCheckBox::toggled, preferences, [&, panel](bool checked) {
+            dashboard->setPanelVisible(panel.panel, checked);
+            if (!simulated)
+                settings.setValue(panel.key, checked);
+        });
+        panelLayout->addWidget(visible);
+    }
+    preferenceLayout->addRow(QObject::tr("Overview panels"), panelOptions);
+    tabs->addTab(preferences, QObject::tr("Settings"));
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;

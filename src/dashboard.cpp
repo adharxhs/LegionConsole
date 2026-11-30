@@ -7,6 +7,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QColor>
+#include <QApplication>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -116,10 +117,10 @@ private:
             const QRectF arc((width() - diameter) / 2, 6, diameter, diameter);
             constexpr int start = 210 * 16;
             constexpr int span = -240 * 16;
-            painter.setPen(QPen(QColor("#38454e"), 5, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(palette().color(QPalette::Mid), 5, Qt::SolidLine, Qt::RoundCap));
             painter.drawArc(arc, start, span);
             if (fraction && *fraction > 0) {
-                painter.setPen(QPen(QColor("#81e0d3"), 5, Qt::SolidLine, Qt::RoundCap));
+                painter.setPen(QPen(palette().color(QPalette::Highlight), 5, Qt::SolidLine, Qt::RoundCap));
                 painter.drawArc(arc, start, int(span * std::clamp(*fraction, 0.0, 1.0)));
             }
         }
@@ -185,8 +186,9 @@ void setTemperature(QLabel &label, legion::Reading value)
     const double heat = std::clamp((value.value - 40) / 55, 0.0, 1.0);
     // Transition from blue to amber to red across the common laptop temperature range.
     const double hue = heat < .65 ? 205 - heat / .65 * 173 : 32 * (1 - heat) / .35;
-    const auto foreground = QColor::fromHsvF(hue / 360, .52, .99);
-    const auto background = QColor::fromHsvF(hue / 360, .55, .22);
+    const bool dark = label.palette().color(QPalette::Window).lightness() < 128;
+    const auto foreground = QColor::fromHsvF(hue / 360, dark ? .52 : .9, dark ? .99 : .33);
+    const auto background = QColor::fromHsvF(hue / 360, dark ? .55 : .20, dark ? .22 : .96);
     label.setStyleSheet(QStringLiteral("color: %1; background: %2; border-radius: 7px; padding: 5px 9px;")
                         .arg(foreground.name(), background.name()));
 }
@@ -242,6 +244,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     compute->addWidget(clock_);
     compute->addWidget(swap_);
     left->addWidget(compute->parentWidget());
+    panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = compute->parentWidget();
 
     auto *thermal = panel();
     thermal->addWidget(label(tr("Thermals"), "panelTitle"));
@@ -256,12 +259,14 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     }
     thermal->addLayout(fanRow);
     right->addWidget(thermal->parentWidget());
+    panels_[static_cast<std::size_t>(OverviewPanel::Thermals)] = thermal->parentWidget();
 
     graphicsLayout_ = panel();
     graphicsLayout_->addWidget(label(tr("Graphics"), "panelTitle"));
     graphicsEmpty_ = label(tr("Waiting for GPU discovery"), "secondary");
     graphicsLayout_->addWidget(graphicsEmpty_);
     right->addWidget(graphicsLayout_->parentWidget());
+    panels_[static_cast<std::size_t>(OverviewPanel::Graphics)] = graphicsLayout_->parentWidget();
 
     auto *power = panel();
     power->addWidget(label(tr("Power"), "panelTitle"));
@@ -279,6 +284,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     conservationResult_->hide();
     power->addWidget(conservationResult_);
     left->addWidget(power->parentWidget());
+    panels_[static_cast<std::size_t>(OverviewPanel::Power)] = power->parentWidget();
     left->addStretch();
     right->addStretch();
     layout->addStretch();
@@ -376,9 +382,45 @@ void Dashboard::showConservationResult(const QString &text)
     conservationResult_->setVisible(!text.isEmpty());
 }
 
-void applyConsoleTheme(QWidget &window)
+void Dashboard::setPanelVisible(OverviewPanel panel, bool visible)
 {
-    QPalette palette = window.palette();
+    panels_[static_cast<std::size_t>(panel)]->setVisible(visible);
+}
+
+void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
+{
+    window.setStyleSheet({});
+    window.setPalette(QApplication::palette());
+    if (appearance == ConsoleAppearance::System)
+        return;
+
+    const bool light = appearance == ConsoleAppearance::Light;
+    if (light) {
+        QPalette palette = QApplication::palette();
+        palette.setColor(QPalette::Window, QColor("#f1f4f6"));
+        palette.setColor(QPalette::WindowText, QColor("#14252d"));
+        palette.setColor(QPalette::Base, QColor("#ffffff"));
+        palette.setColor(QPalette::AlternateBase, QColor("#f2f5f6"));
+        palette.setColor(QPalette::Text, QColor("#14252d"));
+        palette.setColor(QPalette::Button, QColor("#e1e8ea"));
+        palette.setColor(QPalette::ButtonText, QColor("#14252d"));
+        palette.setColor(QPalette::Highlight, QColor("#00796f"));
+        palette.setColor(QPalette::HighlightedText, Qt::white);
+        palette.setColor(QPalette::Mid, QColor("#bbc9cd"));
+        window.setPalette(palette);
+        window.setStyleSheet(R"(
+            QFrame#panel { background: #ffffff; border: 1px solid #c5d1d5; border-radius: 12px; }
+            QLabel#heading { font-size: 19pt; font-weight: 700; }
+            QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
+            QLabel#secondary { color: #4b5e67; }
+            QLabel#reading { font-weight: 600; }
+            QProgressBar { border: 0; border-radius: 3px; background: #d4dfe1; }
+            QProgressBar::chunk { border-radius: 3px; background: #00796f; }
+        )");
+        return;
+    }
+
+    QPalette palette = QApplication::palette();
     palette.setColor(QPalette::Window, QColor("#10181f"));
     palette.setColor(QPalette::WindowText, QColor("#e9f1f5"));
     palette.setColor(QPalette::Base, QColor("#151f27"));
@@ -387,6 +429,7 @@ void applyConsoleTheme(QWidget &window)
     palette.setColor(QPalette::Button, QColor("#1c2a34"));
     palette.setColor(QPalette::ButtonText, QColor("#e9f1f5"));
     palette.setColor(QPalette::Highlight, QColor("#6bdccd"));
+    palette.setColor(QPalette::Mid, QColor("#38454e"));
     palette.setColor(QPalette::HighlightedText, QColor("#10181f"));
     window.setPalette(palette);
 
