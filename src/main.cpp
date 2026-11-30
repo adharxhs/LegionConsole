@@ -66,6 +66,7 @@ struct PowerStatus {
 struct DashboardSample {
     legion::Snapshot telemetry;
     std::optional<PowerStatus> power;
+    legion::Indicators indicators;
 };
 
 QByteArray queryLegion(const QString &cli, const QString &argument)
@@ -205,15 +206,20 @@ int main(int argc, char **argv)
         if (sample.power)
             dashboard->updatePower(sample.power->profile, sample.power->conservation);
         polling = false;
-        dashboard->updateReadings(sample.telemetry);
+        dashboard->updateReadings(sample.telemetry, sample.indicators);
     });
     const auto refresh = [&] {
         if (!polling) {
             polling = true;
             watcher.setFuture(QtConcurrent::run([&] {
                 const auto currentTick = tick++;
-                DashboardSample sample{simulated ? legion::simulate(currentTick, scenario)
-                                                 : linuxTelemetry.sample(), std::nullopt};
+                DashboardSample sample;
+                if (simulated) {
+                    sample.telemetry = legion::simulate(currentTick, scenario);
+                    sample.indicators = legion::simulateIndicators(currentTick, scenario);
+                } else {
+                    sample.telemetry = linuxTelemetry.sample(&sample.indicators);
+                }
                 if (currentTick % 10 == 0)
                     sample.power = readPowerStatus(simulated, scenario);
                 return sample;
@@ -224,7 +230,7 @@ int main(int argc, char **argv)
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
     timer.start(1000);
-    window.resize(940, 650);
+    window.resize(940, 760);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());
     QObject::connect(&app, &QApplication::aboutToQuit, &window, [&] {

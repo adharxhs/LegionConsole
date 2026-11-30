@@ -1,9 +1,12 @@
 #include "linux_telemetry.h"
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <numeric>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -40,30 +43,49 @@ LinuxTelemetry::LinuxTelemetry(fs::path root) : root_(std::move(root))
 {
 }
 
-Snapshot LinuxTelemetry::sample()
+Snapshot LinuxTelemetry::sample(Indicators *indicators)
 {
     Snapshot readings;
     readings.fill({Status::Missing});
     readings[IntegratedGpuUsage] = {Status::Unsupported};
     readings[GpuUsage] = {Status::Unsupported};
 
+    if (indicators)
+        *indicators = {};
+
+    std::map<std::string, CpuCounters> currentCpu;
     std::ifstream cpu(root_ / "proc/stat");
-    std::string label;
-    std::array<std::uint64_t, 8> times{};
-    if (cpu >> label >> times[0] >> times[1] >> times[2] >> times[3]
-            >> times[4] >> times[5] >> times[6] >> times[7] && label == "cpu") {
+    std::string line;
+    while (std::getline(cpu, line) && line.starts_with("cpu")) {
+        std::istringstream fields(line);
+        std::string label;
+        std::array<std::uint64_t, 8> times{};
+        if (!(fields >> label >> times[0] >> times[1] >> times[2] >> times[3]
+                     >> times[4] >> times[5] >> times[6] >> times[7]))
+            continue;
         const CpuCounters current{std::accumulate(times.begin(), times.end(), std::uint64_t{0}),
                                   times[3] + times[4]};
-        if (previousCpu_ && current.total > previousCpu_->total && current.idle >= previousCpu_->idle) {
-            const auto total = current.total - previousCpu_->total;
-            const auto idle = current.idle - previousCpu_->idle;
+        currentCpu.emplace(label, current);
+        Reading usage{Status::Missing};
+        const auto previous = previousCpu_.find(label);
+        if (previous != previousCpu_.end() && current.total > previous->second.total
+            && current.idle >= previous->second.idle) {
+            const auto total = current.total - previous->second.total;
+            const auto idle = current.idle - previous->second.idle;
             if (idle <= total)
-                readings[CpuUsage] = {Status::Available, 100.0 * (total - idle) / total};
+                usage = {Status::Available, 100.0 * (total - idle) / total};
         }
-        previousCpu_ = current;
-    } else {
-        previousCpu_.reset();
+        if (label == "cpu") {
+            readings[CpuUsage] = usage;
+        } else if (indicators) {
+            unsigned index = 0;
+            const auto end = label.data() + label.size();
+            const auto [position, error] = std::from_chars(label.data() + 3, end, index);
+            if (position == end && error == std::errc{})
+                indicators->cores.emplace_back(index, usage);
+        }
     }
+    previousCpu_ = std::move(currentCpu);
 
     visitEntries(root_ / "sys/class/hwmon", [&](const fs::path &device) {
         const auto name = read<std::string>(device / "name");
@@ -81,6 +103,24 @@ Snapshot LinuxTelemetry::sample()
                     readings[fans[i]] = {Status::Available, static_cast<double>(*speed)};
                 else if (!fs::exists(input, error) && !error)
                     readings[fans[i]] = {Status::Unsupported};
+                if (indicators) {
+                    const auto max = read<int>(device / ("fan" + std::to_string(i + 1) + "_max"));
+                    if (max && *max > 0)
+                        indicators->fanMax[i] = *max;
+                }
+            }
+            if (indicators) {
+                for (int i = 1; i <= 3; ++i) {
+                    const auto sensor = "temp" + std::to_string(i);
+                    std::ifstream labelFile(device / (sensor + "_label"));
+                    std::string sensorLabel;
+                    std::getline(labelFile, sensorLabel);
+                    if (sensorLabel == "GPU Temperature") {
+                        if (const auto temperature = read<double>(device / (sensor + "_input"));
+                            temperature && std::isfinite(*temperature))
+                            indicators->gpuTemperature = {Status::Available, *temperature / 1000};
+                    }
+                }
             }
         }
     });
@@ -93,6 +133,75 @@ Snapshot LinuxTelemetry::sample()
     if (!battery.empty()) {
         if (const auto charge = read<int>(battery / "capacity"); charge && *charge >= 0 && *charge <= 100)
             readings[Battery] = {Status::Available, static_cast<double>(*charge)};
+    }
+    if (indicators) {
+        std::ifstream memory(root_ / "proc/meminfo");
+        std::map<std::string, double> fields;
+        while (std::getline(memory, line)) {
+            std::istringstream row(line);
+            std::string key;
+            double value;
+            if (row >> key >> value && value >= 0)
+                fields.emplace(std::move(key), value);
+        }
+        const auto memoryUsed = [&](const char *totalKey, const char *availableKey) -> std::optional<Capacity> {
+            const auto total = fields.find(totalKey);
+            const auto available = fields.find(availableKey);
+            if (total == fields.end() || available == fields.end() || available->second > total->second)
+                return std::nullopt;
+            constexpr double kibPerGib = 1024.0 * 1024;
+            return Capacity{(total->second - available->second) / kibPerGib, total->second / kibPerGib};
+        };
+        indicators->ramGiB = memoryUsed("MemTotal:", "MemAvailable:");
+        indicators->swapGiB = memoryUsed("SwapTotal:", "SwapFree:");
+
+        double clock = 0;
+        double limit = 0;
+        unsigned policies = 0;
+        visitEntries(root_ / "sys/devices/system/cpu/cpufreq", [&](const fs::path &policy) {
+            if (!policy.filename().string().starts_with("policy"))
+                return;
+            const auto current = read<double>(policy / "scaling_cur_freq");
+            const auto maximum = read<double>(policy / "scaling_max_freq");
+            if (current && maximum && *current >= 0 && *maximum > 0) {
+                clock += *current;
+                limit += *maximum;
+                ++policies;
+            }
+        });
+        if (policies)
+            indicators->cpuClockMHz = Capacity{clock / policies / 1000, limit / policies / 1000};
+
+        visitEntries(root_ / "sys/class/drm", [&](const fs::path &card) {
+            const auto name = card.filename().string();
+            if (!name.starts_with("card") || name.size() <= 4 || name.find_first_not_of("0123456789", 4) != std::string::npos)
+                return;
+            std::error_code error;
+            const auto device = fs::canonical(card / "device", error);
+            if (error || !fs::exists(device / "vendor", error))
+                return;
+
+            GpuIndicators gpu;
+            gpu.address = device.filename().string();
+            // Runtime status is metadata. Skip driver metric files unless the device is active.
+            if (read<std::string>(device / "power/runtime_status") == "active") {
+                if (const auto usage = read<double>(device / "gpu_busy_percent"); usage && *usage >= 0 && *usage <= 100)
+                    gpu.usage = {Status::Available, *usage};
+                const auto used = read<double>(device / "mem_info_vram_used");
+                const auto total = read<double>(device / "mem_info_vram_total");
+                constexpr double bytesPerGib = 1024.0 * 1024 * 1024;
+                if (used && total && *used >= 0 && *total > 0)
+                    gpu.vram = Capacity{*used / bytesPerGib, *total / bytesPerGib};
+                const auto current = read<double>(card / "gt_cur_freq_mhz");
+                const auto max = read<double>(card / "gt_max_freq_mhz");
+                if (current && max && *current >= 0 && *max > 0)
+                    gpu.clockMHz = Capacity{*current, *max};
+            } else {
+                gpu.usage = {Status::Missing};
+            }
+            indicators->gpus.push_back(std::move(gpu));
+        });
+        std::ranges::sort(indicators->gpus, {}, &GpuIndicators::address);
     }
     return readings;
 }

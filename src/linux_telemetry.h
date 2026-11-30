@@ -1,17 +1,17 @@
 #pragma once
 
-#include "telemetry.h"
+#include "indicators.h"
 
 #include <cstdint>
 #include <filesystem>
-#include <optional>
+#include <map>
 
 namespace legion {
 
 class LinuxTelemetry {
 public:
     explicit LinuxTelemetry(std::filesystem::path root = "/");
-    Snapshot sample();
+    Snapshot sample(Indicators *indicators = nullptr);
 
 private:
     struct CpuCounters {
@@ -20,7 +20,7 @@ private:
     };
 
     std::filesystem::path root_;
-    std::optional<CpuCounters> previousCpu_;
+    std::map<std::string, CpuCounters> previousCpu_;
 };
 
 }

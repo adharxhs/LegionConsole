@@ -4,11 +4,12 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QProgressBar>
+#include <QColor>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <deque>
 
 namespace {
 
@@ -65,64 +66,131 @@ QString format(legion::Reading value, const QString &unit)
 
 }
 
-class CpuActivityChart final : public QWidget {
+class Gauge final : public QWidget {
 public:
-    CpuActivityChart()
+    explicit Gauge(const QString &name, bool compact = false)
     {
-        setMinimumHeight(112);
-        setAccessibleName(tr("Recent CPU usage chart"));
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        name_ = label(name, "secondary");
+        name_->setAlignment(Qt::AlignCenter);
+        layout->addWidget(name_);
+        dial_ = new Dial;
+        dial_->setMinimumHeight(compact ? 47 : 74);
+        layout->addWidget(dial_);
+        value_ = reading(name);
+        value_->setAlignment(Qt::AlignCenter);
+        layout->addWidget(value_);
     }
 
-    void append(legion::Reading value)
+    void setName(const QString &name)
     {
-        if (samples_.size() == capacity)
-            samples_.pop_front();
-        samples_.push_back(value);
-        update();
+        name_->setText(name);
+        value_->setAccessibleName(name);
     }
 
-protected:
-    void paintEvent(QPaintEvent *) override
+    void setValue(const QString &text, std::optional<double> fraction, const QString &detail = {})
     {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF area = QRectF(rect()).adjusted(3, 5, -42, -6);
-        const QColor accent("#6bdccd");
-        const auto scale = [&](double value) { return area.bottom() - value * area.height() / 100; };
-
-        for (int value : {0, 50, 100}) {
-            const auto y = scale(value);
-            painter.setPen(QColor("#314049"));
-            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
-            painter.setPen(QColor("#a3b5c0"));
-            painter.drawText(QRectF(area.right() + 8, y - 9, 35, 18),
-                             Qt::AlignVCenter | Qt::AlignRight, QString::number(value) + "%");
-        }
-
-        painter.setPen(QPen(accent, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        QPointF previous;
-        bool connected = false;
-        for (std::size_t index = 0; index < samples_.size(); ++index) {
-            const auto sample = samples_[index];
-            if (sample.status != legion::Status::Available) {
-                connected = false;
-                continue;
-            }
-            const auto x = area.left() + area.width() * (capacity - samples_.size() + index) / (capacity - 1);
-            const QPointF point(x, scale(std::clamp(sample.value, 0.0, 100.0)));
-            if (connected)
-                painter.drawLine(previous, point);
-            else
-                painter.drawPoint(point);
-            previous = point;
-            connected = true;
-        }
+        value_->setText(text);
+        value_->setAccessibleDescription(detail);
+        setToolTip(detail);
+        dial_->fraction = fraction;
+        dial_->update();
     }
 
 private:
-    static constexpr std::size_t capacity = 60;
-    std::deque<legion::Reading> samples_;
+    class Dial final : public QWidget {
+    public:
+        std::optional<double> fraction;
+
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            const double diameter = qMin(width() - 10.0, height() * 1.12);
+            if (diameter <= 0)
+                return;
+            const QRectF arc((width() - diameter) / 2, 6, diameter, diameter);
+            constexpr int start = 210 * 16;
+            constexpr int span = -240 * 16;
+            painter.setPen(QPen(QColor("#38454e"), 5, Qt::SolidLine, Qt::RoundCap));
+            painter.drawArc(arc, start, span);
+            if (fraction && *fraction > 0) {
+                painter.setPen(QPen(QColor("#81e0d3"), 5, Qt::SolidLine, Qt::RoundCap));
+                painter.drawArc(arc, start, int(span * std::clamp(*fraction, 0.0, 1.0)));
+            }
+        }
+    };
+
+    QLabel *name_;
+    QLabel *value_;
+    Dial *dial_;
 };
+
+class ReadingBar final : public QWidget {
+public:
+    explicit ReadingBar(const QString &name, const QString &unit)
+        : unit_(unit)
+    {
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(4);
+        value_ = reading(name);
+        addRow(*layout, name, value_);
+        bar_ = new QProgressBar;
+        bar_->setAccessibleName(name);
+        bar_->setRange(0, 1000);
+        bar_->setTextVisible(false);
+        bar_->setFixedHeight(6);
+        layout->addWidget(bar_);
+    }
+
+    void setValue(std::optional<legion::Capacity> value, const QString &empty = tr("Unavailable"))
+    {
+        if (!value || value->total <= 0) {
+            value_->setText(empty);
+            bar_->setValue(0);
+            return;
+        }
+        value_->setText(QStringLiteral("%1 / %2 %3").arg(value->used, 0, 'g', 4)
+                        .arg(value->total, 0, 'g', 4).arg(unit_));
+        bar_->setValue(qRound(1000 * std::clamp(value->used / value->total, 0.0, 1.0)));
+    }
+
+private:
+    QString unit_;
+    QLabel *value_;
+    QProgressBar *bar_;
+};
+
+namespace {
+
+std::optional<double> fraction(legion::Reading reading, std::optional<double> maximum = 100)
+{
+    if (reading.status != legion::Status::Available || !maximum || *maximum <= 0)
+        return std::nullopt;
+    return reading.value / *maximum;
+}
+
+void setTemperature(QLabel &label, legion::Reading value)
+{
+    label.setText(format(value, QObject::tr(" °C")));
+    if (value.status != legion::Status::Available) {
+        label.setStyleSheet({});
+        return;
+    }
+    const double heat = std::clamp((value.value - 40) / 55, 0.0, 1.0);
+    // Transition from blue to amber to red across the common laptop temperature range.
+    const double hue = heat < .65 ? 205 - heat / .65 * 173 : 32 * (1 - heat) / .35;
+    const auto foreground = QColor::fromHsvF(hue / 360, .52, .99);
+    const auto background = QColor::fromHsvF(hue / 360, .55, .22);
+    label.setStyleSheet(QStringLiteral("color: %1; background: %2; border-radius: 7px; padding: 5px 9px;")
+                        .arg(foreground.name(), background.name()));
+}
+
+}
 
 Dashboard::Dashboard(const QString &source, QWidget *parent)
     : QWidget(parent)
@@ -136,76 +204,156 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
 
     auto *content = new QWidget;
     auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(24, 22, 24, 24);
-    layout->setSpacing(16);
+    layout->setContentsMargins(24, 18, 24, 24);
+    layout->setSpacing(14);
     scroll->setWidget(content);
 
-    auto *header = new QVBoxLayout;
-    header->setSpacing(4);
+    auto *header = new QHBoxLayout;
     header->addWidget(label(tr("System monitor"), "heading"));
+    header->addStretch();
     header->addWidget(label(source, "secondary"));
     layout->addLayout(header);
 
-    auto *grid = new QGridLayout;
-    grid->setSpacing(14);
-    grid->setColumnStretch(0, 3);
-    grid->setColumnStretch(1, 2);
-    layout->addLayout(grid);
+    auto *columns = new QHBoxLayout;
+    auto *left = new QVBoxLayout;
+    auto *right = new QVBoxLayout;
+    for (auto *column : {left, right})
+        column->setSpacing(14);
+    columns->setSpacing(14);
+    columns->addLayout(left, 3);
+    columns->addLayout(right, 2);
+    layout->addLayout(columns);
 
-    auto *activity = panel();
-    activity->addWidget(label(tr("CPU activity"), "panelTitle"));
-    values_[legion::CpuUsage] = reading(tr("CPU usage"), "heroReading");
-    activity->addWidget(values_[legion::CpuUsage]);
-    activity_ = new CpuActivityChart;
-    activity->addWidget(activity_, 1);
-    grid->addWidget(activity->parentWidget(), 0, 0);
+    auto *compute = panel();
+    compute->addWidget(label(tr("Processor & memory"), "panelTitle"));
+    auto *summary = new QHBoxLayout;
+    cpu_ = new Gauge(tr("CPU usage"));
+    ram_ = new Gauge(tr("RAM usage"));
+    summary->addWidget(cpu_, 1);
+    summary->addWidget(ram_, 1);
+    compute->addLayout(summary);
+    compute->addWidget(label(tr("Logical CPU usage"), "secondary"));
+    coresLayout_ = new QGridLayout;
+    coresLayout_->setSpacing(8);
+    compute->addLayout(coresLayout_);
+    clock_ = new ReadingBar(tr("Average CPU clock"), tr("MHz"));
+    swap_ = new ReadingBar(tr("Swap"), tr("GiB"));
+    compute->addWidget(clock_);
+    compute->addWidget(swap_);
+    left->addWidget(compute->parentWidget());
+
+    auto *thermal = panel();
+    thermal->addWidget(label(tr("Thermals"), "panelTitle"));
+    cpuTemperature_ = reading(tr("CPU temperature"));
+    gpuTemperature_ = reading(tr("GPU sensor temperature"));
+    addRow(*thermal, tr("CPU temperature"), cpuTemperature_);
+    addRow(*thermal, tr("GPU sensor temperature"), gpuTemperature_);
+    auto *fanRow = new QHBoxLayout;
+    for (std::size_t i = 0; i < fans_.size(); ++i) {
+        fans_[i] = new Gauge(tr("Fan %1").arg(i + 1), true);
+        fanRow->addWidget(fans_[i], 1);
+    }
+    thermal->addLayout(fanRow);
+    right->addWidget(thermal->parentWidget());
+
+    graphicsLayout_ = panel();
+    graphicsLayout_->addWidget(label(tr("Graphics"), "panelTitle"));
+    graphicsEmpty_ = label(tr("Waiting for GPU discovery"), "secondary");
+    graphicsLayout_->addWidget(graphicsEmpty_);
+    right->addWidget(graphicsLayout_->parentWidget());
 
     auto *power = panel();
     power->addWidget(label(tr("Power"), "panelTitle"));
-    power->addWidget(label(tr("Battery charge"), "secondary"));
-    values_[legion::Battery] = reading(tr("Battery charge"), "batteryReading");
-    power->addWidget(values_[legion::Battery]);
-    power->addStretch();
+    battery_ = reading(tr("Battery charge"));
     profile_ = reading(tr("Power profile"));
-    conservation_ = reading(tr("Battery conservation"));
+    conservation_ = reading(tr("Conservation"));
+    addRow(*power, tr("Battery charge"), battery_);
     addRow(*power, tr("Power profile"), profile_);
     addRow(*power, tr("Conservation"), conservation_);
-    grid->addWidget(power->parentWidget(), 0, 1);
-
-    auto *thermals = panel();
-    thermals->addWidget(label(tr("Thermals"), "panelTitle"));
-    values_[legion::CpuTemperature] = reading(tr("CPU temperature"), "thermalReading");
-    addRow(*thermals, tr("CPU temperature"), values_[legion::CpuTemperature]);
-    constexpr std::array fans{legion::FanSpeed, legion::SecondFanSpeed, legion::ThirdFanSpeed};
-    for (std::size_t index = 0; index < fans.size(); ++index) {
-        const auto name = tr("Fan %1").arg(index + 1);
-        values_[fans[index]] = reading(name);
-        addRow(*thermals, name, values_[fans[index]]);
-    }
-    grid->addWidget(thermals->parentWidget(), 1, 0);
-
-    auto *graphics = panel();
-    graphics->addWidget(label(tr("Graphics usage"), "panelTitle"));
-    values_[legion::IntegratedGpuUsage] = reading(tr("Integrated GPU usage"));
-    values_[legion::GpuUsage] = reading(tr("Discrete GPU usage"));
-    addRow(*graphics, tr("Integrated GPU"), values_[legion::IntegratedGpuUsage]);
-    addRow(*graphics, tr("Discrete GPU"), values_[legion::GpuUsage]);
-    graphics->addStretch();
-    grid->addWidget(graphics->parentWidget(), 1, 1);
+    left->addWidget(power->parentWidget());
+    left->addStretch();
+    right->addStretch();
     layout->addStretch();
 }
 
-void Dashboard::updateReadings(const legion::Snapshot &snapshot)
+void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
 {
-    const std::array<QString, legion::MetricCount> units{"%", "%", "%", " °C", " RPM", "%", " RPM", " RPM"};
-    for (std::size_t i = 0; i < values_.size(); ++i)
-        values_[i]->setText(format(snapshot[i], units[i]));
-    activity_->append(snapshot[legion::CpuUsage]);
+    using enum legion::Status;
+    const auto cpu = snapshot[legion::CpuUsage];
+    cpu_->setValue(format(cpu, "%"), fraction(cpu));
+    if (const auto ram = indicators.ramGiB; ram && ram->total > 0) {
+        ram_->setValue(tr("%1 / %2 GiB").arg(ram->used, 0, 'g', 3).arg(ram->total, 0, 'g', 3),
+                       ram->used / ram->total);
+    } else {
+        ram_->setValue(tr("Unavailable"), {});
+    }
+
+    while (cores_.size() > indicators.cores.size()) {
+        delete cores_.back();
+        cores_.pop_back();
+    }
+    for (std::size_t i = 0; i < indicators.cores.size(); ++i) {
+        const auto &[index, usage] = indicators.cores[i];
+        const auto name = tr("CPU %1").arg(index);
+        if (i == cores_.size()) {
+            auto *meter = new Gauge(name, true);
+            coresLayout_->addWidget(meter, int(i / 8), int(i % 8));
+            cores_.push_back(meter);
+        }
+        cores_[i]->setName(name);
+        const auto text = format(usage, "%");
+        cores_[i]->setValue(usage.status == Available ? text : QStringLiteral("—"), fraction(usage), text);
+    }
+
+    clock_->setValue(indicators.cpuClockMHz);
+    const bool swapDisabled = indicators.swapGiB && indicators.swapGiB->total == 0;
+    swap_->setValue(indicators.swapGiB, swapDisabled ? tr("Disabled") : tr("Unavailable"));
+    setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
+    setTemperature(*gpuTemperature_, indicators.gpuTemperature);
+    battery_->setText(format(snapshot[legion::Battery], "%"));
+
+    constexpr std::array fanMetrics{legion::FanSpeed, legion::SecondFanSpeed, legion::ThirdFanSpeed};
+    for (std::size_t i = 0; i < fans_.size(); ++i) {
+        const auto speed = snapshot[fanMetrics[i]];
+        fans_[i]->setValue(format(speed, tr(" RPM")), fraction(speed, indicators.fanMax[i]));
+        fans_[i]->setVisible(speed.status != Unsupported);
+    }
+
+    graphicsEmpty_->setVisible(indicators.gpus.empty());
+    graphicsEmpty_->setText(tr("No GPU telemetry devices detected"));
+    while (gpus_.size() > indicators.gpus.size()) {
+        delete gpus_.back().container;
+        gpus_.pop_back();
+    }
+    for (std::size_t i = 0; i < indicators.gpus.size(); ++i) {
+        const auto &gpu = indicators.gpus[i];
+        const auto address = QString::fromStdString(gpu.address);
+        if (i == gpus_.size()) {
+            auto *container = new QWidget;
+            auto *row = new QHBoxLayout(container);
+            row->setContentsMargins(0, 0, 0, 0);
+            auto *usage = new Gauge(address, true);
+            auto *bars = new QVBoxLayout;
+            auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"));
+            auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"));
+            bars->addWidget(clock);
+            bars->addWidget(vram);
+            row->addWidget(usage, 1);
+            row->addLayout(bars, 2);
+            graphicsLayout_->addWidget(container);
+            gpus_.push_back({container, usage, clock, vram});
+        }
+        auto &view = gpus_[i];
+        view.usage->setName(address);
+        view.usage->setValue(format(gpu.usage, "%"), fraction(gpu.usage));
+        view.clock->setValue(gpu.clockMHz);
+        view.vram->setValue(gpu.vram);
+    }
 }
 
 void Dashboard::updatePower(const QString &profile, const QString &conservation)
 {
-    profile_->setText(profile);
+    profile_->setText(profile.isEmpty() ? tr("Unavailable") : profile);
     conservation_->setText(conservation);
 }
 
@@ -235,13 +383,12 @@ void applyConsoleTheme(QWidget &window)
         QTabBar::tab:!selected:hover { background: #1b2832; color: #e9f1f5; }
         QTabBar::tab:focus { background: #223541; }
         QFrame#panel { background: #1a252e; border: 1px solid #314049; border-radius: 12px; }
-        QLabel#heading { font-size: 26pt; font-weight: 700; }
+        QLabel#heading { font-size: 19pt; font-weight: 700; }
         QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
         QLabel#secondary { color: #aabcc8; }
         QLabel#reading { font-weight: 600; }
-        QLabel#heroReading, QLabel#batteryReading { font-size: 29pt; font-weight: 700; }
-        QLabel#heroReading { color: #86e5d8; }
-        QLabel#thermalReading { color: #ffbc98; font-weight: 700; }
+        QProgressBar { border: 0; border-radius: 3px; background: #38454e; }
+        QProgressBar::chunk { border-radius: 3px; background: #81e0d3; }
         QPlainTextEdit, QComboBox, QPushButton {
             background: #1c2a34; border: 1px solid #435765; border-radius: 6px; padding: 8px 12px;
         }

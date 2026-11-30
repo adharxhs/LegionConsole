@@ -1,4 +1,4 @@
-#include "telemetry.h"
+#include "indicators.h"
 
 namespace legion {
 
@@ -27,6 +27,30 @@ Snapshot simulate(unsigned tick, Scenario scenario)
             reading.status = Stale;
     }
     return readings;
+}
+
+Indicators simulateIndicators(unsigned tick, Scenario scenario)
+{
+    Indicators indicators;
+    const auto status = scenario == Scenario::Timeout ? Status::Stale : Status::Available;
+    for (unsigned i = 0; i < 8; ++i)
+        indicators.cores.emplace_back(i, Reading{status, double((tick * 4 + i * 13) % 95)});
+    indicators.fanMax = {5200, 5200, 4600};
+    indicators.gpuTemperature = {status, double(43 + tick % 30)};
+    if (status == Status::Available) {
+        indicators.ramGiB = Capacity{7.2 + (tick % 8) / 10.0, 16};
+        indicators.swapGiB = Capacity{0.7, 4};
+        indicators.cpuClockMHz = Capacity{2200 + double(tick % 13) * 100, 4800};
+    }
+    indicators.gpus.push_back({"iGPU", {status, double(10 + tick % 17)}, {}, {}});
+    if (scenario == Scenario::Normal) {
+        indicators.gpus.push_back({"dGPU", {status, double(20 + tick % 30 * 2)},
+                                   Capacity{2.6 + (tick % 8) / 10.0, 8},
+                                   Capacity{900 + double(tick % 15) * 65, 2300}});
+    } else {
+        indicators.gpus.push_back({"dGPU", {scenario == Scenario::Limited ? Status::Unsupported : status, 0}, {}, {}});
+    }
+    return indicators;
 }
 
 }

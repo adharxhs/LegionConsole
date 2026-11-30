@@ -47,6 +47,58 @@ private slots:
         write("proc/stat", "cpu 140 0 0 260 0 0 0 0\n");
         QCOMPARE(backend.sample()[legion::CpuUsage].status, legion::Status::Missing);
     }
+    void readsVisualIndicatorsAndSkipsSleepingGpu()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto write = [&](const QString &path, const QByteArray &value) {
+            const auto fullPath = root.filePath(path);
+            QVERIFY(QDir().mkpath(QFileInfo(fullPath).absolutePath()));
+            QFile file(fullPath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(value), value.size());
+        };
+        using namespace legion;
+        LinuxTelemetry backend(root.path().toStdString());
+        Indicators indicators;
+        write("proc/stat", "cpu 100 0 0 100 0 0 0 0\ncpu2 50 0 0 50 0 0 0 0\n");
+        write("proc/meminfo", "MemTotal: 8388608 kB\nMemAvailable: 6291456 kB\n"
+                            "SwapTotal: 1048576 kB\nSwapFree: 524288 kB\n");
+        write("sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "2200000\n");
+        write("sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "4400000\n");
+        write("sys/class/hwmon/hwmon1/name", "legion_hwmon\n");
+        write("sys/class/hwmon/hwmon1/fan1_max", "6000\n");
+        write("sys/class/hwmon/hwmon1/temp2_label", "GPU Temperature\n");
+        write("sys/class/hwmon/hwmon1/temp2_input", "62000\n");
+        write("sys/class/drm/card1/device/vendor", "0x1002\n");
+        write("sys/class/drm/card1/device/power/runtime_status", "suspended\n");
+        write("sys/class/drm/card1/device/gpu_busy_percent", "42\n");
+        write("sys/class/drm/card1/device/mem_info_vram_used", "1073741824\n");
+        write("sys/class/drm/card1/device/mem_info_vram_total", "4294967296\n");
+
+        backend.sample(&indicators);
+        QCOMPARE(indicators.gpus.size(), 1);
+        QCOMPARE(indicators.gpus.front().usage.status, Status::Missing);
+        QVERIFY(!indicators.gpus.front().vram.has_value());
+
+        write("proc/stat", "cpu 120 0 0 180 0 0 0 0\ncpu2 70 0 0 80 0 0 0 0\n");
+        write("sys/class/drm/card1/device/power/runtime_status", "active\n");
+        backend.sample(&indicators);
+
+        QCOMPARE(indicators.cores.size(), 1);
+        QCOMPARE(indicators.cores.front().first, 2u);
+        QCOMPARE(indicators.cores.front().second.value, 40.0);
+        QVERIFY(indicators.ramGiB && indicators.swapGiB && indicators.cpuClockMHz && indicators.fanMax[0]);
+        QCOMPARE(indicators.ramGiB->used, 2.0);
+        QCOMPARE(indicators.swapGiB->used, .5);
+        QCOMPARE(indicators.cpuClockMHz->used, 2200.0);
+        QCOMPARE(*indicators.fanMax[0], 6000.0);
+        QCOMPARE(indicators.gpuTemperature.value, 62.0);
+        QCOMPARE(indicators.gpus.front().usage.value, 42.0);
+        QVERIFY(indicators.gpus.front().vram.has_value());
+        QCOMPARE(indicators.gpus.front().vram->total, 4.0);
+    }
+
 };
 
 QTEST_GUILESS_MAIN(LinuxTelemetryTest)
