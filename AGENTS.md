@@ -1,4 +1,4 @@
-# Legion Control Center
+# Legion Console
 
 Build an original Linux desktop utility for monitoring and configuring Lenovo Legion and LOQ laptops. Use C++20, Qt 6 Widgets, CMake, Ninja, and Qt Test with CTest.
 

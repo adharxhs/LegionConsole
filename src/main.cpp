@@ -31,7 +31,7 @@ QString format(legion::Reading reading, const QString &unit)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName("Legion Control Center");
+    app.setApplicationName("Legion Console");
     app.setApplicationVersion("0.1.0");
 
     QCommandLineParser parser;

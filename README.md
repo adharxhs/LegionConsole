@@ -1,6 +1,6 @@
-# Legion Control Center
+# Legion Console
 
-Legion Control Center is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build displays read-only simulator telemetry.
+Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build displays read-only simulator telemetry.
 
 ## Build and run
 
@@ -10,7 +10,7 @@ Install a C++20 compiler, CMake, Ninja, and Qt 6 Widgets development files. On F
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/legion-control-center --simulate normal
+./build/legion-console --simulate normal
 ```
 
 Use `--simulate limited` to exercise a missing battery reading and unsupported discrete GPU telemetry. Use `--simulate timeout` to see stale readings. The simulator requires no Lenovo driver or elevated privileges.
