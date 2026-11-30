@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QColor>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -270,6 +271,13 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     addRow(*power, tr("Battery charge"), battery_);
     addRow(*power, tr("Power profile"), profile_);
     addRow(*power, tr("Conservation"), conservation_);
+    conservationAction_ = new QPushButton(tr("Change conservation mode"));
+    conservationAction_->setEnabled(false);
+    power->addWidget(conservationAction_, 0, Qt::AlignLeft);
+    conservationResult_ = label(QString(), "secondary");
+    conservationResult_->setWordWrap(true);
+    conservationResult_->hide();
+    power->addWidget(conservationResult_);
     left->addWidget(power->parentWidget());
     left->addStretch();
     right->addStretch();
@@ -355,6 +363,17 @@ void Dashboard::updatePower(const QString &profile, const QString &conservation)
 {
     profile_->setText(profile.isEmpty() ? tr("Unavailable") : profile);
     conservation_->setText(conservation);
+}
+
+QPushButton *Dashboard::conservationButton() const
+{
+    return conservationAction_;
+}
+
+void Dashboard::showConservationResult(const QString &text)
+{
+    conservationResult_->setText(text);
+    conservationResult_->setVisible(!text.isEmpty());
 }
 
 void applyConsoleTheme(QWidget &window)

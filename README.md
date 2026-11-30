@@ -30,7 +30,7 @@ cpack --config build/CPackConfig.cmake -G RPM -B build/packages
 sudo dnf install ./build/packages/legion-console-*.rpm
 ```
 
-Open **Legion Console** from the application menu. The package installs the app, launcher, and icon. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.
+Open **Legion Console** from the application menu. The package installs the app, launcher, icon, and D-Bus-activated hardware service with its Polkit action. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.
 
 ## Physical read-only smoke test
 
@@ -38,3 +38,13 @@ Open **Legion Console** from the application menu. The package installs the app,
 2. Launch with no flags. Confirm that CPU usage begins updating after the second poll. Check battery charge, CPU temperature, and fan speed against the corresponding Linux readings.
 3. Leave the app open for at least 20 seconds. Open History, select a metric, and export CSV. Check timestamps, units, and unavailable readings. Close and reopen the live app and verify that its recent history is retained.
 4. Repeat the window checks from the Verification section on both display backends. Run a simulator scenario and confirm the dashboard labels its data as simulated.
+
+
+## Battery conservation smoke test
+
+The write control is gated to model 83JC with BIOS PQCN26WW and the expected LenovoLegionLinux interfaces. The Overview displays the confirmed conservation state. Enabling conservation requires rapid charging to be off.
+
+1. With the RPM installed, open Legion Console in an active desktop session. Record model, BIOS, and current conservation state. Verify that rapid charging is disabled before a test that will enable conservation or restore an enabled setting.
+2. In Overview, use the conservation button and cancel the Polkit prompt once. Confirm that the original reading remains.
+3. Use the button again, approve the prompt, and compare the refreshed reading with `legion_cli batteryconservation-status`.
+4. Restore the original setting through the same button and verify it again. Record both changes and the restoration result.

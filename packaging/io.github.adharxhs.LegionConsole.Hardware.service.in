@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=io.github.adharxhs.LegionConsole.Hardware
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/legion-console-hardware
+User=root
+SystemdService=legion-console-hardware.service

@@ -1,0 +1,13 @@
+[Unit]
+Description=Legion Console hardware service
+
+[Service]
+Type=dbus
+BusName=io.github.adharxhs.LegionConsole.Hardware
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/legion-console-hardware
+User=root
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX

@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
 project(LegionConsole VERSION 0.1.0 LANGUAGES CXX)
 
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Installation prefix" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -17,12 +21,12 @@ endif()
 
 option(LEGION_BUILD_GUI "Build the Qt desktop application" ON)
 if(LEGION_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent Sql)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent Sql DBus)
     add_library(legion_charging src/control/charging.cpp)
     target_include_directories(legion_charging PUBLIC src)
     target_link_libraries(legion_charging PUBLIC Qt6::Core)
     add_executable(legion-console src/main.cpp src/history.cpp src/dashboard.cpp)
-    target_link_libraries(legion-console PRIVATE legion_telemetry Qt6::Widgets Qt6::Concurrent Qt6::Sql)
+    target_link_libraries(legion-console PRIVATE legion_telemetry legion_charging Qt6::Widgets Qt6::Concurrent Qt6::Sql Qt6::DBus)
     if(BUILD_TESTING)
         find_package(Qt6 REQUIRED COMPONENTS Test)
         add_executable(linux_telemetry_test tests/linux_telemetry_test.cpp)
@@ -46,7 +50,22 @@ if(LEGION_BUILD_GUI)
         set_tests_properties(live_dashboard_smoke PROPERTIES
             ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data")
     endif()
+    add_executable(legion-console-hardware src/control/service.cpp)
+    set_target_properties(legion-console-hardware PROPERTIES AUTOMOC ON)
+    target_link_libraries(legion-console-hardware PRIVATE legion_charging Qt6::DBus)
+
     include(GNUInstallDirs)
+    install(TARGETS legion-console-hardware RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+    set(LEGION_SERVICE io.github.adharxhs.LegionConsole.Hardware)
+    configure_file(packaging/${LEGION_SERVICE}.service.in ${LEGION_SERVICE}.service @ONLY)
+    configure_file(packaging/legion-console-hardware.service.in legion-console-hardware.service @ONLY)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/legion-console-hardware.service
+        DESTINATION lib/systemd/system)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${LEGION_SERVICE}.service
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system-services)
+    install(FILES packaging/${LEGION_SERVICE}.conf DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system.d)
+    install(FILES packaging/io.github.adharxhs.LegionConsole.policy
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
     install(TARGETS legion-console RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
@@ -60,13 +79,15 @@ if(LEGION_BUILD_GUI)
     set(CPACK_GENERATOR RPM)
     set(CPACK_PACKAGE_NAME legion-console)
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Telemetry monitor for Lenovo Legion and LOQ laptops")
-    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    set(CPACK_PACKAGING_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}")
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
     set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
     set(CPACK_RPM_PACKAGE_LICENSE "Unspecified")
-    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase")
+    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase, polkit")
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
         /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable
-        /usr/share/icons/hicolor/scalable/apps /usr/share/applications)
+        /usr/share/icons/hicolor/scalable/apps /usr/share/applications
+        /usr/share/dbus-1 /usr/share/dbus-1/system.d /usr/share/dbus-1/system-services
+        /usr/share/polkit-1 /usr/share/polkit-1/actions /usr/libexec /usr/lib/systemd /usr/lib/systemd/system)
     include(CPack)
 endif()

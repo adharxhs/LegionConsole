@@ -1,4 +1,6 @@
 #include "dashboard.h"
+#include "control/charging.h"
+#include "control/charging_bus.h"
 #include "history.h"
 #include "linux_telemetry.h"
 #include "telemetry.h"
@@ -7,6 +9,11 @@
 #include <QCommandLineParser>
 #include <QClipboard>
 #include <QDir>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusReply>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -15,8 +22,6 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSettings>
 #include <QSysInfo>
@@ -26,6 +31,7 @@
 #include <QtConcurrentRun>
 
 #include <optional>
+#include <utility>
 
 namespace {
 
@@ -60,60 +66,73 @@ QString diagnostics(bool simulated)
 
 struct PowerStatus {
     QString profile;
-    QString conservation;
+    std::optional<bool> conservation;
+    QString capability;
 };
 
 struct DashboardSample {
     legion::Snapshot telemetry;
     std::optional<PowerStatus> power;
+    unsigned powerRevision = 0;
     legion::Indicators indicators;
 };
 
-QByteArray queryLegion(const QString &cli, const QString &argument)
+QDBusMessage hardwareCall(const QString &method)
 {
-    QProcess process;
-    process.setProgram(cli);
-    process.setArguments({argument});
-    process.start();
-    if (!process.waitForStarted(250) || !process.waitForFinished(750)) {
-        process.kill();
-        process.waitForFinished(250);
-        return {};
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return {};
-    return process.readAllStandardOutput().trimmed();
+    return QDBusMessage::createMethodCall(legion::chargingBus::name, legion::chargingBus::path,
+                                          legion::chargingBus::interface, method);
 }
 
-PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario)
+QString conservationText(std::optional<bool> enabled)
 {
-    const auto unavailable = QObject::tr("Unavailable");
-    const auto enabled = QObject::tr("Enabled");
-    const auto disabled = QObject::tr("Disabled");
+    return !enabled ? QObject::tr("Unavailable") : *enabled ? QObject::tr("Enabled") : QObject::tr("Disabled");
+}
+
+QString conservationMessage(const QString &result)
+{
+    if (result == "confirmed")
+        return QObject::tr("Battery conservation confirmed.");
+    if (result == "denied")
+        return QObject::tr("Authorization was denied or cancelled.");
+    if (result == "unverified-device")
+        return QObject::tr("Conservation changes are not verified for this model and BIOS.");
+    if (result == "rapid-charge-active")
+        return QObject::tr("Turn off rapid charging before enabling conservation.");
+    if (result == "rapid-charge-unknown")
+        return QObject::tr("Rapid charging status could not be verified.");
+    if (result == "write-rejected")
+        return QObject::tr("The hardware rejected the change.");
+    if (result == "busy")
+        return QObject::tr("A conservation change is already in progress.");
+    if (result == "authorization-timeout")
+        return QObject::tr("The authorization request timed out.");
+    if (result == "authorization-unavailable")
+        return QObject::tr("Polkit authorization is unavailable.");
+    if (result == "unknown-outcome")
+        return QObject::tr("The change could not be confirmed. Check the refreshed reading.");
+    if (result == "service-unavailable")
+        return QObject::tr("The Legion Console hardware service is unavailable.");
+    return QObject::tr("The conservation control is unavailable.");
+}
+
+PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario, bool simulatedConservation)
+{
     if (simulated) {
         if (scenario == legion::Scenario::Normal || scenario == legion::Scenario::DiscreteOnly)
-            return {QObject::tr("Balanced"), enabled};
-        return {unavailable, unavailable};
+            return {QObject::tr("Balanced"), simulatedConservation, QStringLiteral("available")};
+        return {QObject::tr("Unavailable"), std::nullopt, QStringLiteral("control-unavailable")};
     }
 
     QFile profileFile(QStringLiteral("/sys/firmware/acpi/platform_profile"));
     QString profile;
     if (profileFile.open(QIODevice::ReadOnly))
         profile = QString::fromUtf8(profileFile.read(4096)).trimmed();
-
-    auto conservation = unavailable;
-    const auto cli = QStandardPaths::findExecutable(QStringLiteral("legion_cli"));
-    const QRegularExpression advertised(QStringLiteral(R"((?:^|[,{\s])batteryconservation-status(?:$|[,}\s]))"));
-    if (!cli.isEmpty() && advertised.match(QString::fromUtf8(queryLegion(cli, "--help"))).hasMatch()) {
-        const auto value = queryLegion(cli, "batteryconservation-status");
-        if (value == "True")
-            conservation = enabled;
-        else if (value == "False")
-            conservation = disabled;
-    }
-    return {profile.isEmpty() ? unavailable : profile, conservation};
+    const auto conservation = legion::Charging().conservationMode();
+    const QDBusReply<QString> support = QDBusConnection::systemBus().call(
+        hardwareCall(QStringLiteral("ConservationCapability")), QDBus::Block, 900);
+    return {profile.isEmpty() ? QObject::tr("Unavailable") : profile, conservation,
+            support.isValid() ? support.value() : QStringLiteral("service-unavailable")};
 }
-
 
 }
 
@@ -178,7 +197,7 @@ int main(int argc, char **argv)
     applyConsoleTheme(window);
     auto *dashboard = new Dashboard(simulated
         ? QObject::tr("Simulation · %1").arg(mode)
-        : QObject::tr("Live telemetry · Read only"));
+        : QObject::tr("Live telemetry"));
     auto *tabs = new QTabWidget;
     window.setCentralWidget(tabs);
     tabs->addTab(dashboard, QObject::tr("Overview"));
@@ -202,32 +221,86 @@ int main(int argc, char **argv)
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;
     bool polling = false;
+    bool simulatedConservation = true;
+    bool requestInProgress = false;
+    bool refreshPower = true;
+    unsigned powerRevision = 0;
+    PowerStatus power;
+    auto *conservationButton = dashboard->conservationButton();
+    const auto updateAction = [&] {
+        const bool available = power.capability == "available" && power.conservation.has_value();
+        conservationButton->setEnabled(available && !requestInProgress);
+        conservationButton->setText(requestInProgress ? QObject::tr("Confirming…")
+            : !available ? QObject::tr("Change conservation mode")
+            : *power.conservation ? QObject::tr("Disable conservation") : QObject::tr("Enable conservation"));
+        conservationButton->setToolTip(available ? QString()
+            : conservationMessage(power.capability == "available" ? QString() : power.capability));
+    };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         const auto sample = watcher.result();
         history->record(sample.telemetry);
-        if (sample.power)
-            dashboard->updatePower(sample.power->profile, sample.power->conservation);
+        if (sample.power && sample.powerRevision == powerRevision) {
+            power = *sample.power;
+            dashboard->updatePower(power.profile, conservationText(power.conservation));
+            if (power.capability != "available")
+                dashboard->showConservationResult(conservationMessage(power.capability));
+            updateAction();
+        }
         polling = false;
         dashboard->updateReadings(sample.telemetry, sample.indicators);
     });
     const auto refresh = [&] {
         if (!polling) {
             polling = true;
-            watcher.setFuture(QtConcurrent::run([&] {
+            const bool readPower = std::exchange(refreshPower, false);
+            const bool simulatedMode = simulatedConservation;
+            const auto revision = powerRevision;
+            watcher.setFuture(QtConcurrent::run([&, readPower, simulatedMode, revision] {
                 const auto currentTick = tick++;
                 DashboardSample sample;
+                sample.powerRevision = revision;
                 if (simulated) {
                     sample.telemetry = legion::simulate(currentTick, scenario);
                     sample.indicators = legion::simulateIndicators(currentTick, scenario);
                 } else {
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
                 }
-                if (currentTick % 10 == 0)
-                    sample.power = readPowerStatus(simulated, scenario);
+                if (readPower || currentTick % 10 == 0)
+                    sample.power = readPowerStatus(simulated, scenario, simulatedMode);
                 return sample;
             }));
         }
     };
+    const auto finishAction = [&](const QString &result) {
+        requestInProgress = false;
+        ++powerRevision;
+        power.conservation.reset();
+        dashboard->showConservationResult(conservationMessage(result));
+        updateAction();
+        refreshPower = true;
+        refresh();
+    };
+    QObject::connect(conservationButton, &QPushButton::clicked, dashboard, [&] {
+        if (requestInProgress || power.capability != "available" || !power.conservation)
+            return;
+        requestInProgress = true;
+        updateAction();
+        const bool enabled = !*power.conservation;
+        if (simulated) {
+            simulatedConservation = enabled;
+            finishAction(QStringLiteral("confirmed"));
+            return;
+        }
+        auto request = hardwareCall(QStringLiteral("SetConservationMode"));
+        request.setArguments(QVariantList{enabled});
+        request.setInteractiveAuthorizationAllowed(true);
+        auto *pending = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 95000), dashboard);
+        QObject::connect(pending, &QDBusPendingCallWatcher::finished, dashboard, [&, pending] {
+            const QDBusPendingReply<QString> reply = *pending;
+            finishAction(reply.isError() ? QStringLiteral("unknown-outcome") : reply.value());
+            pending->deleteLater();
+        });
+    });
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
