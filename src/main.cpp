@@ -3,6 +3,7 @@
 #include "control/charging.h"
 #include "control/charging_bus.h"
 #include "history.h"
+#include "fan_page.h"
 #include "linux_telemetry.h"
 #include "performance_page.h"
 #include "telemetry.h"
@@ -205,6 +206,8 @@ int main(int argc, char **argv)
     tabs->addTab(dashboard, QObject::tr("Overview"));
     auto *performance = new PerformancePage(tabs);
     tabs->addTab(performance, QObject::tr("Performance"));
+    auto *fans = new FanPage(simulated, tabs);
+    tabs->addTab(fans, QObject::tr("Fans"));
     auto *batteryPage = new BatteryPage(tabs);
     tabs->addTab(batteryPage, QObject::tr("Battery"));
     auto *history = new HistoryPage(simulated, tabs);

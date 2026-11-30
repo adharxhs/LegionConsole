@@ -1,4 +1,5 @@
 #include "linux_telemetry.h"
+#include "fan_curve.h"
 
 #include <QFile>
 #include <QDir>
@@ -130,6 +131,34 @@ private slots:
         QCOMPARE(indicators.gpus.front().usage.value, 42.0);
         QVERIFY(indicators.gpus.front().vram.has_value());
         QCOMPARE(indicators.gpus.front().vram->total, 4.0);
+    }
+
+    void readsActiveFanPointsAndRejectsAnIncompleteCurve()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto dir = root.filePath("sys/class/hwmon/hwmon0");
+        QVERIFY(QDir().mkpath(dir));
+        auto write = [&](const QString &name, const QByteArray &value) {
+            QFile file(QDir(dir).filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(value), value.size());
+        };
+        write("name", "legion_hwmon\n");
+        write("auto_points_size", "1\n");
+        write("pwm1_auto_point1_pwm", "0\n");
+        write("pwm1_auto_point1_temp", "75\n");
+        write("pwm2_auto_point1_temp", "70\n");
+
+        const auto path = root.path().toStdString();
+        const auto curve = legion::readFanCurve(path);
+        QCOMPARE(curve.size(), 1);
+        QCOMPARE(curve.front().pwm[0], std::optional(0));
+        QVERIFY(!curve.front().pwm[1].has_value());
+        QCOMPARE(curve.front().upper[1], std::optional(70));
+
+        write("auto_points_size", "2\n");
+        QVERIFY(legion::readFanCurve(path).empty());
     }
 
 };
