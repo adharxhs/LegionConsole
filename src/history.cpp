@@ -18,7 +18,7 @@
 namespace {
 
 constexpr auto historyQuery =
-    "SELECT time, value FROM samples WHERE metric = ? AND time >= ? ORDER BY time";
+    "SELECT time, value FROM samples WHERE metric = ? AND time BETWEEN ? AND ? ORDER BY time";
 constexpr qint64 hour = 3600000;
 constexpr qint64 day = 24 * hour;
 const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%", "RPM", "RPM", "W", "°C"};
@@ -29,11 +29,11 @@ const std::array<const char *, legion::MetricCount> columns{
 
 class Chart : public QWidget {
 public:
-    Chart(QSqlDatabase &database, QComboBox &metric, QWidget *parent)
-        : QWidget(parent), database_(database), metric_(metric)
+    Chart(QSqlDatabase &database, QComboBox &metric, QComboBox &range, QWidget *parent)
+        : QWidget(parent), database_(database), metric_(metric), range_(range)
     {
         setMinimumHeight(160);
-        setAccessibleName(tr("Telemetry in the last hour"));
+        setAccessibleName(tr("Telemetry history chart"));
     }
 
 protected:
@@ -43,27 +43,36 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const auto area = QRectF(rect()).adjusted(10, 24, -10, -24);
         const auto metric = metric_.currentData().toInt();
-        const auto end = QDateTime::currentMSecsSinceEpoch();
+        const auto end = QDateTime::currentDateTime();
+        const auto duration = range_.currentData().toLongLong();
+        const auto start = end.addMSecs(-duration);
         QSqlQuery query(database_);
         query.prepare(historyQuery);
         query.addBindValue(metric);
-        query.addBindValue(end - hour);
-        query.exec();
+        query.addBindValue(start.toMSecsSinceEpoch());
+        query.addBindValue(end.toMSecsSinceEpoch());
+        if (!query.exec()) {
+            painter.drawText(rect(), Qt::AlignCenter, tr("Could not read telemetry history"));
+            return;
+        }
 
         QList<QPointF> points;
-        double high = 1;
+        double high = QString::fromUtf8(units[metric]) == "%" ? 100 : 1;
+        bool hasReadings = false;
         while (query.next()) {
             const auto value = query.value(1);
-            const auto x = (query.value(0).toLongLong() - end + hour) / double(hour);
+            const auto x = (query.value(0).toLongLong() - start.toMSecsSinceEpoch()) / double(duration);
             points.append({x, value.isNull() ? qQNaN() : value.toDouble()});
-            if (!value.isNull())
+            if (!value.isNull()) {
+                hasReadings = true;
                 high = qMax(high, value.toDouble());
+            }
         }
 
         const auto foreground = palette().color(QPalette::Text);
         painter.setPen(foreground);
-        if (points.isEmpty()) {
-            painter.drawText(rect(), Qt::AlignCenter, tr("No samples in the last hour"));
+        if (!hasReadings) {
+            painter.drawText(rect(), Qt::AlignCenter, tr("No readings in this time range"));
             return;
         }
         double low = 0;
@@ -73,7 +82,7 @@ protected:
         }
         painter.drawText(QPointF(area.left(), area.top() - 6),
                          QStringLiteral("%1 %2").arg(high).arg(QString::fromUtf8(units[metric])));
-        painter.drawText(QPointF(area.left(), area.bottom() + 16), tr("1 hour ago"));
+        painter.drawText(QPointF(area.left(), area.bottom() + 16), start.toString(duration == day ? QStringLiteral("ddd HH:mm") : QStringLiteral("HH:mm")));
         painter.drawText(QRectF(area.left(), area.bottom(), area.width(), 20),
                          Qt::AlignRight | Qt::AlignVCenter, tr("Now"));
         painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
@@ -87,7 +96,7 @@ protected:
             }
             const QPointF position(area.left() + point.x() * area.width(),
                                    area.bottom() - (point.y() - low) / (high - low) * area.height());
-            if (connected && (point.x() - previousX) * hour <= 20000) {
+            if (connected && (point.x() - previousX) * duration <= 20000) {
                 line.lineTo(position);
             } else {
                 line.moveTo(position);
@@ -102,6 +111,7 @@ protected:
 private:
     QSqlDatabase &database_;
     QComboBox &metric_;
+    QComboBox &range_;
 };
 
 }
@@ -127,28 +137,41 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     metric_->addItem(tr("Battery temperature"), int(legion::BatteryTemperature));
     metric_->addItem(tr("Fan 2 speed"), int(legion::SecondFanSpeed));
     metric_->addItem(tr("Fan 3 speed"), int(legion::ThirdFanSpeed));
-    layout->addWidget(metric_);
-    chart_ = new Chart(database_, *metric_, this);
+    range_ = new QComboBox(this);
+    range_->setAccessibleName(tr("History time range"));
+    range_->addItem(tr("Last 15 minutes"), hour / 4);
+    range_->addItem(tr("Last hour"), hour);
+    range_->addItem(tr("Last 6 hours"), 6 * hour);
+    range_->addItem(tr("Last 24 hours"), day);
+    range_->setCurrentIndex(1);
+    auto *filters = new QHBoxLayout;
+    filters->addWidget(metric_, 1);
+    filters->addWidget(range_);
+    layout->addLayout(filters);
+    chart_ = new Chart(database_, *metric_, *range_, this);
     layout->addWidget(chart_, 1);
-    status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Showing the last hour"), this);
+    status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Live telemetry is retained for 24 hours"), this);
     layout->addWidget(status_);
-    export_ = new QPushButton(tr("Export last hour as CSV"), this);
+    export_ = new QPushButton(tr("Export selected range as CSV"), this);
     layout->addWidget(export_, 0, Qt::AlignLeft);
 
     bool ready = !database_.databaseName().isEmpty() && database_.open();
     if (ready) {
         QSqlQuery schema(database_);
         ready = schema.exec("CREATE TABLE IF NOT EXISTS samples (time INTEGER, metric INTEGER, "
-                            "value REAL, status INTEGER, PRIMARY KEY(metric, time))");
+                            "value REAL, status INTEGER, PRIMARY KEY(metric, time))")
+            && schema.exec("CREATE INDEX IF NOT EXISTS samples_time ON samples (time)");
     }
     chart_->setVisible(ready);
     metric_->setEnabled(ready);
+    range_->setEnabled(ready);
     export_->setEnabled(ready);
     if (!ready) {
         database_.close();
         status_->setText(tr("Telemetry history could not be opened"));
     }
     connect(metric_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
+    connect(range_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
     connect(export_, &QPushButton::clicked, this, &HistoryPage::exportCsv);
 }
 
@@ -214,8 +237,10 @@ void HistoryPage::exportCsv()
         return;
     QSaveFile file(path);
     QSqlQuery query(database_);
-    query.prepare("SELECT time, metric, value, status FROM samples WHERE time >= ? ORDER BY time, metric");
-    query.addBindValue(QDateTime::currentMSecsSinceEpoch() - hour);
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    query.prepare("SELECT time, metric, value, status FROM samples WHERE time BETWEEN ? AND ? ORDER BY time, metric");
+    query.addBindValue(now - range_->currentData().toLongLong());
+    query.addBindValue(now);
     if (!query.exec() || !file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         status_->setText(tr("Could not export telemetry history"));
         return;
