@@ -1,3 +1,4 @@
+#include "history.h"
 #include "linux_telemetry.h"
 #include "telemetry.h"
 
@@ -110,6 +111,8 @@ int main(int argc, char **argv)
     auto *tabs = new QTabWidget;
     window.setCentralWidget(tabs);
     tabs->addTab(dashboard, QObject::tr("Overview"));
+    auto *history = new HistoryPage(simulated, tabs);
+    tabs->addTab(history, QObject::tr("History"));
 
     auto *diagnosticPage = new QWidget;
     auto *diagnosticLayout = new QVBoxLayout(diagnosticPage);
@@ -160,6 +163,7 @@ int main(int argc, char **argv)
     bool polling = false;
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         const auto snapshot = watcher.result();
+        history->record(snapshot);
         polling = false;
         for (std::size_t i = 0; i < values.size(); ++i)
             values[i]->setText(format(snapshot[i], units[i]));

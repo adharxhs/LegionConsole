@@ -1,0 +1,218 @@
+#include "history.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSqlQuery>
+#include <QStandardPaths>
+#include <QTextStream>
+#include <QTimeZone>
+#include <QVBoxLayout>
+
+namespace {
+
+constexpr auto historyQuery =
+    "SELECT time, value FROM samples WHERE metric = ? AND time >= ? ORDER BY time";
+constexpr qint64 hour = 3600000;
+constexpr qint64 day = 24 * hour;
+const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%"};
+const std::array<const char *, legion::MetricCount> columns{
+    "cpu_usage", "igpu_usage", "dgpu_usage", "cpu_temperature", "fan_speed", "battery_charge"
+};
+
+class Chart : public QWidget {
+public:
+    Chart(QSqlDatabase &database, QComboBox &metric, QWidget *parent)
+        : QWidget(parent), database_(database), metric_(metric)
+    {
+        setMinimumHeight(160);
+        setAccessibleName(tr("Telemetry in the last hour"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto area = QRectF(rect()).adjusted(10, 24, -10, -24);
+        const auto metric = metric_.currentIndex();
+        const auto end = QDateTime::currentMSecsSinceEpoch();
+        QSqlQuery query(database_);
+        query.prepare(historyQuery);
+        query.addBindValue(metric);
+        query.addBindValue(end - hour);
+        query.exec();
+
+        QList<QPointF> points;
+        double high = 1;
+        while (query.next()) {
+            const auto value = query.value(1);
+            const auto x = (query.value(0).toLongLong() - end + hour) / double(hour);
+            points.append({x, value.isNull() ? qQNaN() : value.toDouble()});
+            if (!value.isNull())
+                high = qMax(high, value.toDouble());
+        }
+
+        const auto foreground = palette().color(QPalette::Text);
+        painter.setPen(foreground);
+        if (points.isEmpty()) {
+            painter.drawText(rect(), Qt::AlignCenter, tr("No samples in the last hour"));
+            return;
+        }
+        double low = 0;
+        for (const auto &point : points) {
+            if (qIsFinite(point.y()))
+                low = qMin(low, point.y());
+        }
+        painter.drawText(QPointF(area.left(), area.top() - 6),
+                         QStringLiteral("%1 %2").arg(high).arg(QString::fromUtf8(units[metric])));
+        painter.drawText(QPointF(area.left(), area.bottom() + 16), tr("1 hour ago"));
+        painter.drawText(QRectF(area.left(), area.bottom(), area.width(), 20),
+                         Qt::AlignRight | Qt::AlignVCenter, tr("Now"));
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        QPainterPath line;
+        bool connected = false;
+        double previousX = 0;
+        for (const auto &point : points) {
+            if (!qIsFinite(point.y())) {
+                connected = false;
+                continue;
+            }
+            const QPointF position(area.left() + point.x() * area.width(),
+                                   area.bottom() - (point.y() - low) / (high - low) * area.height());
+            if (connected && (point.x() - previousX) * hour <= 20000) {
+                line.lineTo(position);
+            } else {
+                line.moveTo(position);
+                painter.drawPoint(position);
+            }
+            previousX = point.x();
+            connected = true;
+        }
+        painter.drawPath(line);
+    }
+
+private:
+    QSqlDatabase &database_;
+    QComboBox &metric_;
+};
+
+}
+
+HistoryPage::HistoryPage(bool simulated, QWidget *parent)
+    : QWidget(parent), database_(QSqlDatabase::addDatabase("QSQLITE", "telemetry-history"))
+{
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (simulated)
+        database_.setDatabaseName(":memory:");
+    else if (!directory.isEmpty() && QDir().mkpath(directory))
+        database_.setDatabaseName(QDir(directory).filePath("telemetry.sqlite"));
+
+    auto *layout = new QVBoxLayout(this);
+    metric_ = new QComboBox(this);
+    metric_->setAccessibleName(tr("History metric"));
+    metric_->addItems({tr("CPU usage"), tr("Integrated GPU usage"), tr("Discrete GPU usage"),
+                       tr("CPU temperature"), tr("Fan speed"), tr("Battery charge")});
+    layout->addWidget(metric_);
+    chart_ = new Chart(database_, *metric_, this);
+    layout->addWidget(chart_, 1);
+    status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Showing the last hour"), this);
+    layout->addWidget(status_);
+    export_ = new QPushButton(tr("Export last hour as CSV"), this);
+    layout->addWidget(export_, 0, Qt::AlignLeft);
+
+    bool ready = !database_.databaseName().isEmpty() && database_.open();
+    if (ready) {
+        QSqlQuery schema(database_);
+        ready = schema.exec("CREATE TABLE IF NOT EXISTS samples (time INTEGER, metric INTEGER, "
+                            "value REAL, status INTEGER, PRIMARY KEY(metric, time))");
+    }
+    chart_->setVisible(ready);
+    metric_->setEnabled(ready);
+    export_->setEnabled(ready);
+    if (!ready) {
+        database_.close();
+        status_->setText(tr("Telemetry history could not be opened"));
+    }
+    connect(metric_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
+    connect(export_, &QPushButton::clicked, this, &HistoryPage::exportCsv);
+}
+
+HistoryPage::~HistoryPage()
+{
+    delete chart_;
+    database_ = QSqlDatabase();
+    QSqlDatabase::removeDatabase("telemetry-history");
+}
+
+void HistoryPage::record(const legion::Snapshot &snapshot)
+{
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < 10000))
+        return;
+
+    if (!database_.transaction()) {
+        status_->setText(tr("Could not save telemetry history"));
+        return;
+    }
+    QSqlQuery insert(database_);
+    insert.prepare("INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?)");
+    bool saved = true;
+    for (std::size_t i = 0; i < snapshot.size() && saved; ++i) {
+        const auto reading = snapshot[i];
+        insert.bindValue(0, now);
+        insert.bindValue(1, static_cast<int>(i));
+        insert.bindValue(2, reading.status == legion::Status::Available ? QVariant(reading.value) : QVariant());
+        insert.bindValue(3, static_cast<int>(reading.status));
+        saved = insert.exec();
+    }
+    QSqlQuery prune(database_);
+    prune.prepare("DELETE FROM samples WHERE time < ? OR time > ?");
+    prune.addBindValue(now - day);
+    prune.addBindValue(now);
+    if (!saved || !prune.exec() || !database_.commit()) {
+        database_.rollback();
+        status_->setText(tr("Could not save telemetry history"));
+        return;
+    }
+    lastRecord_ = now;
+    chart_->update();
+}
+
+void HistoryPage::exportCsv()
+{
+    const auto path = QFileDialog::getSaveFileName(this, tr("Export telemetry"), "telemetry.csv", tr("CSV (*.csv)"));
+    if (path.isEmpty())
+        return;
+    QSaveFile file(path);
+    QSqlQuery query(database_);
+    query.prepare("SELECT time, metric, value, status FROM samples WHERE time >= ? ORDER BY time, metric");
+    query.addBindValue(QDateTime::currentMSecsSinceEpoch() - hour);
+    if (!query.exec() || !file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        status_->setText(tr("Could not export telemetry history"));
+        return;
+    }
+    QTextStream out(&file);
+    out << "timestamp_utc,metric,unit,value,status\n";
+    constexpr std::array<const char *, 4> states{"available", "missing", "unsupported", "stale"};
+    while (query.next()) {
+        const auto metric = query.value(1).toInt();
+        const auto state = query.value(3).toInt();
+        if (metric < 0 || metric >= legion::MetricCount || state < 0 || state >= int(states.size()))
+            continue;
+        out << QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong(), QTimeZone::UTC).toString(Qt::ISODateWithMs)
+            << ',' << columns[metric] << ',' << units[metric] << ',' << query.value(2).toString()
+            << ',' << states[state] << '\n';
+    }
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit())
+        status_->setText(tr("Could not export telemetry history"));
+    else
+        status_->setText(tr("Telemetry history exported"));
+}
