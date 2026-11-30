@@ -36,3 +36,24 @@ if(LEGION_BUILD_GUI)
     include(GNUInstallDirs)
     install(TARGETS legion-console RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
+
+if(LEGION_BUILD_GUI)
+    set(LEGION_DESKTOP_ID io.github.adharxhs.LegionConsole)
+    install(FILES packaging/${LEGION_DESKTOP_ID}.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/${LEGION_DESKTOP_ID}.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+    set(CPACK_GENERATOR RPM)
+    set(CPACK_PACKAGE_NAME legion-console)
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Telemetry monitor for Lenovo Legion and LOQ laptops")
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+    set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
+    set(CPACK_RPM_PACKAGE_LICENSE "Unspecified")
+    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase")
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+        /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable
+        /usr/share/icons/hicolor/scalable/apps /usr/share/applications)
+    include(CPack)
+endif()

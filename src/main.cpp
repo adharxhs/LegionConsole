@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QIcon>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPlainTextEdit>
@@ -75,6 +76,8 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setApplicationName("Legion Console");
     app.setApplicationVersion("0.1.0");
+    app.setDesktopFileName("io.github.adharxhs.LegionConsole");
+    app.setWindowIcon(QIcon::fromTheme(app.desktopFileName()));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QObject::tr("Read-only Lenovo Legion and LOQ telemetry"));

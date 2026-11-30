@@ -20,3 +20,21 @@ To build and test the telemetry domain without Qt, configure a separate build wi
 ## Verification
 
 CTest exercises telemetry status handling and launches the Qt dashboard offscreen with the limited scenario. For desktop verification, launch on Wayland and X11 at integer and fractional scale, then resize, maximize, restore, close, and relaunch. Check that the readings remain legible and continue updating.
+
+## Fedora RPM
+
+Build the package with `rpm-build` installed.
+
+```sh
+cpack --config build/CPackConfig.cmake -G RPM -B build/packages
+sudo dnf install ./build/packages/legion-console-*.rpm
+```
+
+Open **Legion Console** from the application menu. The package installs the app, launcher, and icon. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.
+
+## Physical read-only smoke test
+
+1. On the test laptop, confirm the model, BIOS, kernel module, and CLI detection on the Diagnostics tab. Copy the report and check that it excludes serial numbers and the home directory path.
+2. Launch with no flags. Confirm that CPU usage begins updating after the second poll. Check battery charge, CPU temperature, and fan speed against the corresponding Linux readings.
+3. Leave the app open for at least 20 seconds. Open History, select a metric, and export CSV. Check timestamps, units, and unavailable readings. Close and reopen the live app and verify that its recent history is retained.
+4. Repeat the window checks from the Verification section on both display backends. Run a simulator scenario and confirm the dashboard labels its data as simulated.
