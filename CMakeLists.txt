@@ -28,6 +28,10 @@ if(LEGION_BUILD_GUI)
         add_test(NAME linux_telemetry COMMAND linux_telemetry_test)
         add_test(NAME dashboard_smoke COMMAND legion-console
             --simulate limited --exit-after-ms 1200 -platform offscreen)
+        add_test(NAME discrete_only_dashboard_smoke COMMAND legion-console
+            --simulate no-igpu --exit-after-ms 1200 -platform offscreen)
+        set_tests_properties(discrete_only_dashboard_smoke PROPERTIES TIMEOUT 10
+            ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/discrete-test-data")
         add_test(NAME live_dashboard_smoke COMMAND legion-console --exit-after-ms 1200 -platform offscreen)
         set_tests_properties(dashboard_smoke live_dashboard_smoke PROPERTIES TIMEOUT 10)
         set_tests_properties(dashboard_smoke PROPERTIES

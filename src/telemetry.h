@@ -6,7 +6,7 @@
 namespace legion {
 
 enum class Status { Available, Missing, Unsupported, Stale };
-enum class Scenario { Normal, Limited, Timeout };
+enum class Scenario { Normal, Limited, Timeout, DiscreteOnly };
 enum Metric : std::size_t { CpuUsage, IntegratedGpuUsage, GpuUsage, CpuTemperature, FanSpeed, Battery, SecondFanSpeed, ThirdFanSpeed, MetricCount };
 
 struct Reading {

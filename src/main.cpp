@@ -91,7 +91,7 @@ PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario)
     const auto enabled = QObject::tr("Enabled");
     const auto disabled = QObject::tr("Disabled");
     if (simulated) {
-        if (scenario == legion::Scenario::Normal)
+        if (scenario == legion::Scenario::Normal || scenario == legion::Scenario::DiscreteOnly)
             return {QObject::tr("Balanced"), enabled};
         return {unavailable, unavailable};
     }
@@ -129,7 +129,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QObject::tr("Read-only Lenovo Legion and LOQ telemetry"));
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption simulate("simulate", "Simulator scenario: normal, limited, or timeout.",
+    const QCommandLineOption simulate("simulate", "Simulator scenario: normal, limited, timeout, or no-igpu.",
                                       "scenario", "normal");
     const QCommandLineOption exitAfter("exit-after-ms", "Close after this many milliseconds.",
                                        "milliseconds");
@@ -143,6 +143,8 @@ int main(int argc, char **argv)
         scenario = legion::Scenario::Limited;
     else if (mode == "timeout")
         scenario = legion::Scenario::Timeout;
+    else if (mode == "no-igpu")
+        scenario = legion::Scenario::DiscreteOnly;
     else if (mode != "normal")
         parser.showHelp(2);
 

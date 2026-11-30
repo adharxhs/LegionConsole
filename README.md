@@ -13,7 +13,7 @@ ctest --test-dir build --output-on-failure
 ./build/legion-console
 ```
 
-Use `--simulate normal` to launch with fixture data. Use `--simulate limited` to exercise a missing battery reading and unsupported discrete GPU telemetry. Use `--simulate timeout` to see stale readings. The simulator requires no Lenovo driver or elevated privileges.
+Use `--simulate normal` to launch with fixture data. Use `--simulate limited` to exercise a missing battery reading and unsupported discrete GPU telemetry. Use `--simulate timeout` to see stale readings or `--simulate no-igpu` to test a discrete-only system. The simulator requires no Lenovo driver or elevated privileges.
 
 To build and test the telemetry domain without Qt, configure a separate build with `-DLEGION_BUILD_GUI=OFF`.
 

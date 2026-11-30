@@ -42,7 +42,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const auto area = QRectF(rect()).adjusted(10, 24, -10, -24);
-        const auto metric = metric_.currentIndex();
+        const auto metric = metric_.currentData().toInt();
         const auto end = QDateTime::currentMSecsSinceEpoch();
         QSqlQuery query(database_);
         query.prepare(historyQuery);
@@ -119,9 +119,12 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     layout->setContentsMargins(24, 20, 24, 24);
     metric_ = new QComboBox(this);
     metric_->setAccessibleName(tr("History metric"));
-    metric_->addItems({tr("CPU usage"), tr("Integrated GPU usage"), tr("Discrete GPU usage"),
-                       tr("CPU temperature"), tr("Fan 1 speed"), tr("Battery charge"),
-                       tr("Fan 2 speed"), tr("Fan 3 speed")});
+    metric_->addItem(tr("CPU usage"), int(legion::CpuUsage));
+    metric_->addItem(tr("CPU temperature"), int(legion::CpuTemperature));
+    metric_->addItem(tr("Fan 1 speed"), int(legion::FanSpeed));
+    metric_->addItem(tr("Battery charge"), int(legion::Battery));
+    metric_->addItem(tr("Fan 2 speed"), int(legion::SecondFanSpeed));
+    metric_->addItem(tr("Fan 3 speed"), int(legion::ThirdFanSpeed));
     layout->addWidget(metric_);
     chart_ = new Chart(database_, *metric_, this);
     layout->addWidget(chart_, 1);
@@ -156,6 +159,17 @@ HistoryPage::~HistoryPage()
 
 void HistoryPage::record(const legion::Snapshot &snapshot)
 {
+    const auto updateGpu = [&](legion::Metric metric, const QString &name) {
+        const auto index = metric_->findData(int(metric));
+        const bool supported = snapshot[metric].status != legion::Status::Unsupported;
+        if (supported && index < 0)
+            metric_->addItem(name, int(metric));
+        else if (!supported && index >= 0)
+            metric_->removeItem(index);
+    };
+    updateGpu(legion::IntegratedGpuUsage, tr("Integrated GPU usage"));
+    updateGpu(legion::GpuUsage, tr("Discrete GPU usage"));
+
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < 10000))
         return;
@@ -169,6 +183,9 @@ void HistoryPage::record(const legion::Snapshot &snapshot)
     bool saved = true;
     for (std::size_t i = 0; i < snapshot.size() && saved; ++i) {
         const auto reading = snapshot[i];
+        if ((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
+            && reading.status == legion::Status::Unsupported)
+            continue;
         insert.bindValue(0, now);
         insert.bindValue(1, static_cast<int>(i));
         insert.bindValue(2, reading.status == legion::Status::Available ? QVariant(reading.value) : QVariant());

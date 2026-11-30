@@ -16,6 +16,8 @@ Snapshot simulate(unsigned tick, Scenario scenario)
         {Available, double(1320 + tick % 19 * 80)},
     }};
 
+    if (scenario == Scenario::DiscreteOnly)
+        readings[IntegratedGpuUsage] = {Unsupported};
     if (scenario == Scenario::Limited) {
         readings[GpuUsage] = {Unsupported};
         readings[Battery] = {Missing};
@@ -42,8 +44,9 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
         indicators.swapGiB = Capacity{0.7, 4};
         indicators.cpuClockMHz = Capacity{2200 + double(tick % 13) * 100, 4800};
     }
-    indicators.gpus.push_back({"iGPU", {status, double(10 + tick % 17)}, {}, {}});
-    if (scenario == Scenario::Normal) {
+    if (scenario != Scenario::DiscreteOnly)
+        indicators.gpus.push_back({"iGPU", {status, double(10 + tick % 17)}, {}, {}});
+    if (scenario == Scenario::Normal || scenario == Scenario::DiscreteOnly) {
         indicators.gpus.push_back({"dGPU", {status, double(20 + tick % 30 * 2)},
                                    Capacity{2.6 + (tick % 8) / 10.0, 8},
                                    Capacity{900 + double(tick % 15) * 65, 2300}});
