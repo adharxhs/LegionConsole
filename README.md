@@ -4,6 +4,8 @@ Legion Console is a Linux desktop utility in development for Lenovo Legion and L
 
 The Battery tab shows external power, charging state, power draw, temperature, battery health, energy, and cycle count when the hardware reports them. History and CSV export include charge, power, and temperature.
 
+The Performance tab lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
+
 ## Build and run
 
 Install a C++20 compiler, CMake, Ninja, and Qt 6 Widgets development files. On Fedora the corresponding packages are `gcc-c++`, `cmake`, `ninja-build`, and `qt6-qtbase-devel`.

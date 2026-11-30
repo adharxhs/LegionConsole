@@ -49,6 +49,10 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
         indicators.ramGiB = Capacity{7.2 + (tick % 8) / 10.0, 16};
         indicators.swapGiB = Capacity{0.7, 4};
         indicators.cpuClockMHz = Capacity{2200 + double(tick % 13) * 100, 4800};
+        indicators.cpuBoost = true;
+        indicators.profiles.push_back({"Simulator", "balanced", {"low-power", "balanced", "performance"}});
+        indicators.cpuPolicies.push_back({"policy0", "0 1 2 3 4 5 6 7", "amd-pstate", "powersave",
+                                          "balance_performance", indicators.cpuClockMHz->used, 800, 4800});
     }
     if (scenario != Scenario::DiscreteOnly)
         indicators.gpus.push_back({"iGPU", {status, double(10 + tick % 17)}, {}, {}});

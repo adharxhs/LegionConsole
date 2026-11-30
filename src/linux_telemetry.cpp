@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <numeric>
 #include <sstream>
 #include <string>
@@ -23,6 +24,20 @@ std::optional<T> read(const fs::path &path)
     if (file >> value)
         return value;
     return std::nullopt;
+}
+
+std::string readLine(const fs::path &path)
+{
+    std::ifstream file(path);
+    std::string line;
+    std::getline(file, line);
+    return line;
+}
+
+std::vector<std::string> readWords(const fs::path &path)
+{
+    std::ifstream file(path);
+    return {std::istream_iterator<std::string>(file), std::istream_iterator<std::string>()};
 }
 
 template <typename Visit>
@@ -196,22 +211,53 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
         indicators->ramGiB = memoryUsed("MemTotal:", "MemAvailable:");
         indicators->swapGiB = memoryUsed("SwapTotal:", "SwapFree:");
 
+        visitEntries(root_ / "sys/class/platform-profile", [&](const fs::path &device) {
+            auto active = read<std::string>(device / "profile");
+            if (active) {
+                indicators->profiles.push_back({readLine(device / "name"), std::move(*active),
+                                                readWords(device / "choices")});
+            }
+        });
+        if (indicators->profiles.empty()) {
+            const auto base = root_ / "sys/firmware/acpi";
+            if (auto active = read<std::string>(base / "platform_profile")) {
+                indicators->profiles.push_back({"ACPI", std::move(*active),
+                                                readWords(base / "platform_profile_choices")});
+            }
+        }
+        std::ranges::sort(indicators->profiles, {}, &PlatformProfile::driver);
+
+        const auto cpufreq = root_ / "sys/devices/system/cpu/cpufreq";
+        if (const auto boost = read<int>(cpufreq / "boost"); boost == 0 || boost == 1)
+            indicators->cpuBoost = *boost == 1;
         double clock = 0;
         double limit = 0;
         unsigned policies = 0;
-        visitEntries(root_ / "sys/devices/system/cpu/cpufreq", [&](const fs::path &policy) {
-            if (!policy.filename().string().starts_with("policy"))
+        visitEntries(cpufreq, [&](const fs::path &policy) {
+            const auto name = policy.filename().string();
+            if (!name.starts_with("policy"))
                 return;
-            const auto current = read<double>(policy / "scaling_cur_freq");
-            const auto maximum = read<double>(policy / "scaling_max_freq");
-            if (current && maximum && *current >= 0 && *maximum > 0) {
-                clock += *current;
-                limit += *maximum;
+            const auto frequency = [&](const char *attribute) -> std::optional<double> {
+                const auto khz = read<double>(policy / attribute);
+                if (khz && *khz >= 0 && std::isfinite(*khz))
+                    return *khz / 1000;
+                return std::nullopt;
+            };
+            CpuPolicy details{name, readLine(policy / "affected_cpus"), readLine(policy / "scaling_driver"),
+                              readLine(policy / "scaling_governor"),
+                              readLine(policy / "energy_performance_preference"),
+                              frequency("scaling_cur_freq"), frequency("scaling_min_freq"),
+                              frequency("scaling_max_freq")};
+            if (details.clockMHz && details.maximumMHz && *details.maximumMHz > 0) {
+                clock += *details.clockMHz;
+                limit += *details.maximumMHz;
                 ++policies;
             }
+            indicators->cpuPolicies.push_back(std::move(details));
         });
+        std::ranges::sort(indicators->cpuPolicies, {}, &CpuPolicy::name);
         if (policies)
-            indicators->cpuClockMHz = Capacity{clock / policies / 1000, limit / policies / 1000};
+            indicators->cpuClockMHz = Capacity{clock / policies, limit / policies};
 
         visitEntries(root_ / "sys/class/drm", [&](const fs::path &card) {
             const auto name = card.filename().string();

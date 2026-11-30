@@ -4,6 +4,7 @@
 #include "control/charging_bus.h"
 #include "history.h"
 #include "linux_telemetry.h"
+#include "performance_page.h"
 #include "telemetry.h"
 
 #include <QApplication>
@@ -202,6 +203,8 @@ int main(int argc, char **argv)
     auto *tabs = new QTabWidget;
     window.setCentralWidget(tabs);
     tabs->addTab(dashboard, QObject::tr("Overview"));
+    auto *performance = new PerformancePage(tabs);
+    tabs->addTab(performance, QObject::tr("Performance"));
     auto *batteryPage = new BatteryPage(tabs);
     tabs->addTab(batteryPage, QObject::tr("Battery"));
     auto *history = new HistoryPage(simulated, tabs);
@@ -252,6 +255,7 @@ int main(int argc, char **argv)
         polling = false;
         dashboard->updateReadings(sample.telemetry, sample.indicators);
         batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
+        performance->updateReadings(sample.indicators);
     });
     const auto refresh = [&] {
         if (!polling) {

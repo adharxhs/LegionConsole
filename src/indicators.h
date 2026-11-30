@@ -30,6 +30,23 @@ struct BatteryIndicators {
     std::optional<unsigned> cycles;
 };
 
+struct PlatformProfile {
+    std::string driver;
+    std::string active;
+    std::vector<std::string> choices;
+};
+
+struct CpuPolicy {
+    std::string name;
+    std::string cpus;
+    std::string driver;
+    std::string governor;
+    std::string energyPreference;
+    std::optional<double> clockMHz;
+    std::optional<double> minimumMHz;
+    std::optional<double> maximumMHz;
+};
+
 struct Indicators {
     BatteryIndicators battery;
     std::vector<std::pair<unsigned, Reading>> cores;
@@ -37,6 +54,9 @@ struct Indicators {
     std::optional<Capacity> ramGiB;
     std::optional<Capacity> swapGiB;
     std::optional<Capacity> cpuClockMHz;
+    std::optional<bool> cpuBoost;
+    std::vector<PlatformProfile> profiles;
+    std::vector<CpuPolicy> cpuPolicies;
     Reading gpuTemperature{Status::Missing};
     std::vector<GpuIndicators> gpus;
 };

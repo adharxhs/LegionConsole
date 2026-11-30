@@ -66,6 +66,13 @@ private slots:
                             "SwapTotal: 1048576 kB\nSwapFree: 524288 kB\n");
         write("sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "2200000\n");
         write("sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "4400000\n");
+        write("sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "800000\n");
+        write("sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "powersave\n");
+        write("sys/devices/system/cpu/cpufreq/boost", "0\n");
+        write("sys/class/platform-profile/platform-profile-0/profile", "balanced\n");
+        write("sys/class/platform-profile/platform-profile-0/choices", "low-power balanced performance\n");
+        write("sys/class/platform-profile/platform-profile-0/name", "lenovo-legion\n");
+        write("sys/firmware/acpi/platform_profile", "low-power\n");
         write("sys/class/power_supply/ADAPTER/type", "Mains\n");
         write("sys/class/power_supply/ADAPTER/online", "1\n");
         write("sys/class/power_supply/BAT1/type", "Battery\n");
@@ -111,6 +118,13 @@ private slots:
         QCOMPARE(indicators.ramGiB->used, 2.0);
         QCOMPARE(indicators.swapGiB->used, .5);
         QCOMPARE(indicators.cpuClockMHz->used, 2200.0);
+        QCOMPARE(indicators.cpuBoost, std::optional(false));
+        QCOMPARE(indicators.cpuPolicies.size(), 1);
+        QCOMPARE(indicators.cpuPolicies.front().minimumMHz, std::optional(800.0));
+        QCOMPARE(indicators.cpuPolicies.front().governor, "powersave");
+        QCOMPARE(indicators.profiles.size(), 1);
+        QCOMPARE(indicators.profiles.front().active, "balanced");
+        QCOMPARE(indicators.profiles.front().choices.size(), 3);
         QCOMPARE(*indicators.fanMax[0], 6000.0);
         QCOMPARE(indicators.gpuTemperature.value, 62.0);
         QCOMPARE(indicators.gpus.front().usage.value, 42.0);

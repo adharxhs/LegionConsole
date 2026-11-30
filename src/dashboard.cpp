@@ -382,6 +382,7 @@ void applyConsoleTheme(QWidget &window)
     palette.setColor(QPalette::Window, QColor("#10181f"));
     palette.setColor(QPalette::WindowText, QColor("#e9f1f5"));
     palette.setColor(QPalette::Base, QColor("#151f27"));
+    palette.setColor(QPalette::AlternateBase, QColor("#1a252e"));
     palette.setColor(QPalette::Text, QColor("#e9f1f5"));
     palette.setColor(QPalette::Button, QColor("#1c2a34"));
     palette.setColor(QPalette::ButtonText, QColor("#e9f1f5"));
@@ -408,6 +409,8 @@ void applyConsoleTheme(QWidget &window)
         QLabel#reading { font-weight: 600; }
         QProgressBar { border: 0; border-radius: 3px; background: #38454e; }
         QProgressBar::chunk { border-radius: 3px; background: #81e0d3; }
+        QTableWidget { border: 1px solid #314049; gridline-color: #314049; }
+        QHeaderView::section { background: #1c2a34; color: #e9f1f5; padding: 6px; border: 0; }
         QPlainTextEdit, QComboBox, QPushButton {
             background: #1c2a34; border: 1px solid #435765; border-radius: 6px; padding: 8px 12px;
         }
