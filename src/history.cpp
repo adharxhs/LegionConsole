@@ -21,10 +21,10 @@ constexpr auto historyQuery =
     "SELECT time, value FROM samples WHERE metric = ? AND time >= ? ORDER BY time";
 constexpr qint64 hour = 3600000;
 constexpr qint64 day = 24 * hour;
-const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%", "RPM", "RPM"};
+const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%", "RPM", "RPM", "W", "°C"};
 const std::array<const char *, legion::MetricCount> columns{
     "cpu_usage", "igpu_usage", "dgpu_usage", "cpu_temperature", "fan_speed", "battery_charge",
-    "fan_2_speed", "fan_3_speed"
+    "fan_2_speed", "fan_3_speed", "battery_power", "battery_temperature"
 };
 
 class Chart : public QWidget {
@@ -123,6 +123,8 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     metric_->addItem(tr("CPU temperature"), int(legion::CpuTemperature));
     metric_->addItem(tr("Fan 1 speed"), int(legion::FanSpeed));
     metric_->addItem(tr("Battery charge"), int(legion::Battery));
+    metric_->addItem(tr("Battery power"), int(legion::BatteryPower));
+    metric_->addItem(tr("Battery temperature"), int(legion::BatteryTemperature));
     metric_->addItem(tr("Fan 2 speed"), int(legion::SecondFanSpeed));
     metric_->addItem(tr("Fan 3 speed"), int(legion::ThirdFanSpeed));
     layout->addWidget(metric_);

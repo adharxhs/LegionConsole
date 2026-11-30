@@ -66,6 +66,16 @@ private slots:
                             "SwapTotal: 1048576 kB\nSwapFree: 524288 kB\n");
         write("sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "2200000\n");
         write("sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "4400000\n");
+        write("sys/class/power_supply/ADAPTER/type", "Mains\n");
+        write("sys/class/power_supply/ADAPTER/online", "1\n");
+        write("sys/class/power_supply/BAT1/type", "Battery\n");
+        write("sys/class/power_supply/BAT1/status", "Not charging\n");
+        write("sys/class/power_supply/BAT1/power_now", "0\n");
+        write("sys/class/power_supply/BAT1/temp", "315\n");
+        write("sys/class/power_supply/BAT1/energy_now", "30000000\n");
+        write("sys/class/power_supply/BAT1/energy_full", "45000000\n");
+        write("sys/class/power_supply/BAT1/energy_full_design", "50000000\n");
+        write("sys/class/power_supply/BAT1/cycle_count", "75\n");
         write("sys/class/hwmon/hwmon1/name", "legion_hwmon\n");
         write("sys/class/hwmon/hwmon1/fan1_max", "6000\n");
         write("sys/class/hwmon/hwmon1/temp2_label", "GPU Temperature\n");
@@ -76,7 +86,16 @@ private slots:
         write("sys/class/drm/card1/device/mem_info_vram_used", "1073741824\n");
         write("sys/class/drm/card1/device/mem_info_vram_total", "4294967296\n");
 
-        backend.sample(&indicators);
+        const auto first = backend.sample(&indicators);
+        QCOMPARE(first[BatteryPower].status, Status::Available);
+        QCOMPARE(first[BatteryPower].value, 0.0);
+        QCOMPARE(first[BatteryTemperature].value, 31.5);
+        QCOMPARE(indicators.battery.externalPower, std::optional(true));
+        QCOMPARE(indicators.battery.status, "Not charging");
+        QCOMPARE(indicators.battery.energyWh, std::optional(30.0));
+        QCOMPARE(indicators.battery.fullEnergyWh, std::optional(45.0));
+        QCOMPARE(indicators.battery.healthPercent, std::optional(90.0));
+        QCOMPARE(indicators.battery.cycles, std::optional(75u));
         QCOMPARE(indicators.gpus.size(), 1);
         QCOMPARE(indicators.gpus.front().usage.status, Status::Missing);
         QVERIFY(!indicators.gpus.front().vram.has_value());

@@ -21,7 +21,17 @@ struct GpuIndicators {
     std::optional<Capacity> clockMHz;
 };
 
+struct BatteryIndicators {
+    std::optional<bool> externalPower;
+    std::string status;
+    std::optional<double> healthPercent;
+    std::optional<double> energyWh;
+    std::optional<double> fullEnergyWh;
+    std::optional<unsigned> cycles;
+};
+
 struct Indicators {
+    BatteryIndicators battery;
     std::vector<std::pair<unsigned, Reading>> cores;
     std::array<std::optional<double>, 3> fanMax;
     std::optional<Capacity> ramGiB;

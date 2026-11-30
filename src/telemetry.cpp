@@ -14,6 +14,8 @@ Snapshot simulate(unsigned tick, Scenario scenario)
         {Available, double(76 - tick / 60 % 8)},
         {Available, double(1570 + tick % 19 * 90)},
         {Available, double(1320 + tick % 19 * 80)},
+        {Available, 12.5 + tick % 14},
+        {Available, 30.0 + (tick % 6) / 10.0},
     }};
 
     if (scenario == Scenario::DiscreteOnly)
@@ -21,6 +23,8 @@ Snapshot simulate(unsigned tick, Scenario scenario)
     if (scenario == Scenario::Limited) {
         readings[GpuUsage] = {Unsupported};
         readings[Battery] = {Missing};
+        readings[BatteryPower] = {Missing};
+        readings[BatteryTemperature] = {Missing};
         readings[SecondFanSpeed] = {Unsupported};
         readings[ThirdFanSpeed] = {Unsupported};
     }
@@ -34,6 +38,8 @@ Snapshot simulate(unsigned tick, Scenario scenario)
 Indicators simulateIndicators(unsigned tick, Scenario scenario)
 {
     Indicators indicators;
+    if (scenario == Scenario::Normal || scenario == Scenario::DiscreteOnly)
+        indicators.battery = {true, "Charging", 97.0, 44.5, 58.2, 71};
     const auto status = scenario == Scenario::Timeout ? Status::Stale : Status::Available;
     for (unsigned i = 0; i < 8; ++i)
         indicators.cores.emplace_back(i, Reading{status, double((tick * 4 + i * 13) % 95)});

@@ -127,13 +127,54 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
 
     fs::path battery;
     visitEntries(root_ / "sys/class/power_supply", [&](const fs::path &device) {
-        if (read<std::string>(device / "type") == "Battery" && (battery.empty() || device < battery))
+        const auto type = read<std::string>(device / "type");
+        if (type == "Battery" && read<int>(device / "present") != 0
+            && (battery.empty() || device < battery))
             battery = device;
+        if (indicators && (type == "Mains" || (type && type->starts_with("USB")
+                && read<std::string>(device / "scope") == "System"))) {
+            const auto online = read<int>(device / "online");
+            if (online == 0 || online == 1)
+                indicators->battery.externalPower = indicators->battery.externalPower.value_or(false) || *online == 1;
+        }
     });
     if (!battery.empty()) {
         if (const auto charge = read<int>(battery / "capacity"); charge && *charge >= 0 && *charge <= 100)
             readings[Battery] = {Status::Available, static_cast<double>(*charge)};
+        if (const auto power = read<double>(battery / "power_now"); power && std::isfinite(*power)) {
+            readings[BatteryPower] = {Status::Available, std::abs(*power) / 1e6};
+        } else {
+            const auto voltage = read<double>(battery / "voltage_now");
+            const auto current = read<double>(battery / "current_now");
+            if (voltage && current && *voltage > 0 && std::isfinite(*voltage * *current))
+                readings[BatteryPower] = {Status::Available, std::abs(*voltage * *current) / 1e12};
+        }
+        if (const auto temperature = read<double>(battery / "temp"); temperature && std::isfinite(*temperature))
+            readings[BatteryTemperature] = {Status::Available, *temperature / 10};
+
+        if (indicators) {
+            auto &details = indicators->battery;
+            std::ifstream status(battery / "status");
+            std::getline(status, details.status);
+            if (const auto cycles = read<int>(battery / "cycle_count"); cycles && *cycles >= 0)
+                details.cycles = static_cast<unsigned>(*cycles);
+            if (const auto energy = read<double>(battery / "energy_now"); energy && *energy >= 0)
+                details.energyWh = *energy / 1e6;
+            if (const auto energy = read<double>(battery / "energy_full"); energy && *energy > 0)
+                details.fullEnergyWh = *energy / 1e6;
+            const auto health = [&](const char *full, const char *design) -> std::optional<double> {
+                const auto current = read<double>(battery / full);
+                const auto original = read<double>(battery / design);
+                if (current && original && *current > 0 && *original > 0)
+                    return 100 * *current / *original;
+                return std::nullopt;
+            };
+            details.healthPercent = health("energy_full", "energy_full_design");
+            if (!details.healthPercent)
+                details.healthPercent = health("charge_full", "charge_full_design");
+        }
     }
+
     if (indicators) {
         std::ifstream memory(root_ / "proc/meminfo");
         std::map<std::string, double> fields;

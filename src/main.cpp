@@ -1,3 +1,4 @@
+#include "battery_page.h"
 #include "dashboard.h"
 #include "control/charging.h"
 #include "control/charging_bus.h"
@@ -201,6 +202,8 @@ int main(int argc, char **argv)
     auto *tabs = new QTabWidget;
     window.setCentralWidget(tabs);
     tabs->addTab(dashboard, QObject::tr("Overview"));
+    auto *batteryPage = new BatteryPage(tabs);
+    tabs->addTab(batteryPage, QObject::tr("Battery"));
     auto *history = new HistoryPage(simulated, tabs);
     tabs->addTab(history, QObject::tr("History"));
 
@@ -248,6 +251,7 @@ int main(int argc, char **argv)
         }
         polling = false;
         dashboard->updateReadings(sample.telemetry, sample.indicators);
+        batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
     });
     const auto refresh = [&] {
         if (!polling) {

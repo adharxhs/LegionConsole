@@ -2,6 +2,8 @@
 
 Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. The dashboard also shows the active Linux power profile and battery conservation status when available. The overview adds live logical CPU, RAM, fan, and GPU meters, plus clock, swap, and VRAM bars. GPU meters use the detected DRM device and display readings only when its driver exposes them and reports the device active. NVIDIA driver-specific utilization, clock, and VRAM collection is pending.
 
+The Battery tab shows external power, charging state, power draw, temperature, battery health, energy, and cycle count when the hardware reports them. History and CSV export include charge, power, and temperature.
+
 ## Build and run
 
 Install a C++20 compiler, CMake, Ninja, and Qt 6 Widgets development files. On Fedora the corresponding packages are `gcc-c++`, `cmake`, `ninja-build`, and `qt6-qtbase-devel`.
