@@ -116,6 +116,7 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
         database_.setDatabaseName(QDir(directory).filePath("telemetry.sqlite"));
 
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24, 20, 24, 24);
     metric_ = new QComboBox(this);
     metric_->setAccessibleName(tr("History metric"));
     metric_->addItems({tr("CPU usage"), tr("Integrated GPU usage"), tr("Discrete GPU usage"),

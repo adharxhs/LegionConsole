@@ -1,3 +1,4 @@
+#include "dashboard.h"
 #include "history.h"
 #include "linux_telemetry.h"
 #include "telemetry.h"
@@ -8,10 +9,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFormLayout>
 #include <QFutureWatcher>
 #include <QIcon>
-#include <QLabel>
 #include <QLockFile>
 #include <QMainWindow>
 #include <QPlainTextEdit>
@@ -114,21 +113,6 @@ PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario)
     return {profile.isEmpty() ? unavailable : profile, conservation};
 }
 
-QString format(legion::Reading reading, const QString &unit)
-{
-    using enum legion::Status;
-    switch (reading.status) {
-    case Available:
-        return QString::number(reading.value, 'g', 4) + unit;
-    case Missing:
-        return QObject::tr("Unavailable");
-    case Unsupported:
-        return QObject::tr("Unsupported");
-    case Stale:
-        return QObject::tr("%1%2 (stale)").arg(reading.value).arg(unit);
-    }
-    return {};
-}
 
 }
 
@@ -188,7 +172,10 @@ int main(int argc, char **argv)
     QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
-    auto *dashboard = new QWidget;
+    applyConsoleTheme(window);
+    auto *dashboard = new Dashboard(simulated
+        ? QObject::tr("Simulation · %1").arg(mode)
+        : QObject::tr("Live telemetry · Read only"));
     auto *tabs = new QTabWidget;
     window.setCentralWidget(tabs);
     tabs->addTab(dashboard, QObject::tr("Overview"));
@@ -197,6 +184,7 @@ int main(int argc, char **argv)
 
     auto *diagnosticPage = new QWidget;
     auto *diagnosticLayout = new QVBoxLayout(diagnosticPage);
+    diagnosticLayout->setContentsMargins(24, 20, 24, 24);
     auto *report = new QPlainTextEdit(diagnostics(simulated));
     report->setReadOnly(true);
     report->setAccessibleName(QObject::tr("Diagnostic report"));
@@ -207,43 +195,6 @@ int main(int argc, char **argv)
         QApplication::clipboard()->setText(report->toPlainText());
     });
     tabs->addTab(diagnosticPage, QObject::tr("Diagnostics"));
-    auto *layout = new QVBoxLayout(dashboard);
-    layout->setContentsMargins(24, 20, 24, 20);
-    layout->setSpacing(16);
-
-    auto *heading = new QLabel(QObject::tr("System overview"));
-    auto titleFont = heading->font();
-    titleFont.setPointSizeF(titleFont.pointSizeF() * 1.5);
-    titleFont.setBold(true);
-    heading->setFont(titleFont);
-    layout->addWidget(heading);
-    layout->addWidget(new QLabel(simulated
-        ? QObject::tr("Simulated telemetry · %1 scenario").arg(mode)
-        : QObject::tr("Live Linux telemetry · Read only")));
-
-    const std::array<QString, legion::MetricCount> names{
-        QObject::tr("CPU usage"), QObject::tr("Integrated GPU usage"),
-        QObject::tr("Discrete GPU usage"), QObject::tr("CPU temperature"),
-        QObject::tr("Fan 1 speed"), QObject::tr("Battery charge"),
-        QObject::tr("Fan 2 speed"), QObject::tr("Fan 3 speed")
-    };
-    const std::array<QString, legion::MetricCount> units{"%", "%", "%", " °C", " RPM", "%", " RPM", " RPM"};
-    std::array<QLabel *, legion::MetricCount> values{};
-    auto *form = new QFormLayout;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        values[i] = new QLabel(QObject::tr("Waiting for data"));
-        values[i]->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        values[i]->setAccessibleName(names[i]);
-        form->addRow(names[i], values[i]);
-    }
-    auto *profile = new QLabel(QObject::tr("Waiting for data"));
-    auto *conservation = new QLabel(QObject::tr("Waiting for data"));
-    profile->setTextFormat(Qt::PlainText);
-    form->addRow(QObject::tr("Power profile"), profile);
-    form->addRow(QObject::tr("Battery conservation"), conservation);
-    layout->addLayout(form);
-    layout->addStretch();
-
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;
@@ -251,13 +202,10 @@ int main(int argc, char **argv)
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         const auto sample = watcher.result();
         history->record(sample.telemetry);
-        if (sample.power) {
-            profile->setText(sample.power->profile);
-            conservation->setText(sample.power->conservation);
-        }
+        if (sample.power)
+            dashboard->updatePower(sample.power->profile, sample.power->conservation);
         polling = false;
-        for (std::size_t i = 0; i < values.size(); ++i)
-            values[i]->setText(format(sample.telemetry[i], units[i]));
+        dashboard->updateReadings(sample.telemetry);
     });
     const auto refresh = [&] {
         if (!polling) {
@@ -276,7 +224,7 @@ int main(int argc, char **argv)
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
     timer.start(1000);
-    window.resize(560, 400);
+    window.resize(940, 650);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());
     QObject::connect(&app, &QApplication::aboutToQuit, &window, [&] {
