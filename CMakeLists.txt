@@ -30,6 +30,8 @@ if(LEGION_BUILD_GUI)
             --simulate limited --exit-after-ms 1200 -platform offscreen)
         add_test(NAME live_dashboard_smoke COMMAND legion-console --exit-after-ms 1200 -platform offscreen)
         set_tests_properties(dashboard_smoke live_dashboard_smoke PROPERTIES TIMEOUT 10)
+        set_tests_properties(dashboard_smoke PROPERTIES
+            ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/sim-test-data")
         set_tests_properties(live_dashboard_smoke PROPERTIES
             ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data")
     endif()

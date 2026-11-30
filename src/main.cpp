@@ -12,10 +12,12 @@
 #include <QFutureWatcher>
 #include <QIcon>
 #include <QLabel>
+#include <QLockFile>
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QSettings>
 #include <QSysInfo>
 #include <QTabWidget>
 #include <QTimer>
@@ -108,6 +110,23 @@ int main(int argc, char **argv)
         QTimer::singleShot(milliseconds, &app, &QApplication::quit);
     }
 
+    const auto dataDirectory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (dataDirectory.isEmpty() || !QDir().mkpath(dataDirectory)) {
+        qCritical("Could not create the Legion Console data directory");
+        return 1;
+    }
+    QLockFile instanceLock(QDir(dataDirectory).filePath("instance.lock"));
+    instanceLock.setStaleLockTime(0);
+    if (!instanceLock.tryLock()) {
+        if (instanceLock.error() == QLockFile::LockFailedError) {
+            qInfo("Legion Console is already running");
+            return 0;
+        }
+        qCritical("Could not lock the Legion Console data directory");
+        return 1;
+    }
+
+    QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
     auto *dashboard = new QWidget;
@@ -184,7 +203,13 @@ int main(int argc, char **argv)
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
     timer.start(1000);
-    window.resize(560, 360);
+    window.resize(560, 400);
+    if (!simulated)
+        window.restoreGeometry(settings.value("window/geometry").toByteArray());
+    QObject::connect(&app, &QApplication::aboutToQuit, &window, [&] {
+        if (!simulated)
+            settings.setValue("window/geometry", window.saveGeometry());
+    });
     window.show();
     const int result = app.exec();
     timer.stop();
