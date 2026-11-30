@@ -3,15 +3,53 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QClipboard>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QMainWindow>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
 namespace {
+
+QString readIdentity(const QString &name)
+{
+    QFile file(QStringLiteral("/sys/class/dmi/id/") + name);
+    if (!file.open(QIODevice::ReadOnly))
+        return QObject::tr("Unavailable");
+    const auto value = QString::fromUtf8(file.read(4096)).simplified();
+    return value.isEmpty() ? QObject::tr("Unavailable") : value;
+}
+
+QString diagnostics(bool simulated)
+{
+    auto cli = QStandardPaths::findExecutable(QStringLiteral("legion_cli"));
+    const auto home = QDir::homePath() + QLatin1Char('/');
+    if (cli.startsWith(home))
+        cli.replace(0, home.size(), QStringLiteral("~/"));
+    return QStringList{
+        QObject::tr("Legion Console %1").arg(QApplication::applicationVersion()),
+        QObject::tr("Telemetry: %1").arg(simulated ? QObject::tr("Simulator") : QObject::tr("Live Linux")),
+        QObject::tr("Platform: %1").arg(QApplication::platformName()),
+        QObject::tr("OS: %1").arg(QSysInfo::prettyProductName()),
+        QObject::tr("Kernel: %1").arg(QSysInfo::kernelVersion()),
+        QObject::tr("Model: %1").arg(readIdentity(QStringLiteral("product_name"))),
+        QObject::tr("BIOS: %1").arg(readIdentity(QStringLiteral("bios_version"))),
+        QObject::tr("legion_laptop module: %1").arg(QFileInfo::exists("/sys/module/legion_laptop")
+            ? QObject::tr("Detected") : QObject::tr("Not detected")),
+        QObject::tr("legion_cli: %1").arg(cli.isEmpty() ? QObject::tr("Not found on PATH") : cli)
+    }.join(QLatin1Char('\n'));
+}
 
 QString format(legion::Reading reading, const QString &unit)
 {
@@ -69,7 +107,22 @@ int main(int argc, char **argv)
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
     auto *dashboard = new QWidget;
-    window.setCentralWidget(dashboard);
+    auto *tabs = new QTabWidget;
+    window.setCentralWidget(tabs);
+    tabs->addTab(dashboard, QObject::tr("Overview"));
+
+    auto *diagnosticPage = new QWidget;
+    auto *diagnosticLayout = new QVBoxLayout(diagnosticPage);
+    auto *report = new QPlainTextEdit(diagnostics(simulated));
+    report->setReadOnly(true);
+    report->setAccessibleName(QObject::tr("Diagnostic report"));
+    diagnosticLayout->addWidget(report);
+    auto *copyReport = new QPushButton(QObject::tr("Copy diagnostic report"));
+    diagnosticLayout->addWidget(copyReport, 0, Qt::AlignLeft);
+    QObject::connect(copyReport, &QPushButton::clicked, report, [report] {
+        QApplication::clipboard()->setText(report->toPlainText());
+    });
+    tabs->addTab(diagnosticPage, QObject::tr("Diagnostics"));
     auto *layout = new QVBoxLayout(dashboard);
     layout->setContentsMargins(24, 20, 24, 20);
     layout->setSpacing(16);
