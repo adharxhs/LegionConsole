@@ -1,12 +1,15 @@
+#include "linux_telemetry.h"
 #include "telemetry.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QMainWindow>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 namespace {
 
@@ -15,7 +18,7 @@ QString format(legion::Reading reading, const QString &unit)
     using enum legion::Status;
     switch (reading.status) {
     case Available:
-        return QString::number(reading.value) + unit;
+        return QString::number(reading.value, 'g', 4) + unit;
     case Missing:
         return QObject::tr("Unavailable");
     case Unsupported:
@@ -35,7 +38,7 @@ int main(int argc, char **argv)
     app.setApplicationVersion("0.1.0");
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QObject::tr("Read-only telemetry simulator"));
+    parser.setApplicationDescription(QObject::tr("Read-only Lenovo Legion and LOQ telemetry"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption simulate("simulate", "Simulator scenario: normal, limited, or timeout.",
@@ -45,6 +48,7 @@ int main(int argc, char **argv)
     parser.addOptions({simulate, exitAfter});
     parser.process(app);
 
+    const bool simulated = parser.isSet(simulate);
     const auto mode = parser.value(simulate);
     legion::Scenario scenario = legion::Scenario::Normal;
     if (mode == "limited")
@@ -76,7 +80,9 @@ int main(int argc, char **argv)
     titleFont.setBold(true);
     heading->setFont(titleFont);
     layout->addWidget(heading);
-    layout->addWidget(new QLabel(QObject::tr("Simulated telemetry · %1 scenario").arg(mode)));
+    layout->addWidget(new QLabel(simulated
+        ? QObject::tr("Simulated telemetry · %1 scenario").arg(mode)
+        : QObject::tr("Live Linux telemetry · Read only")));
 
     const std::array<QString, legion::MetricCount> names{
         QObject::tr("CPU usage"), QObject::tr("Integrated GPU usage"),
@@ -87,7 +93,7 @@ int main(int argc, char **argv)
     std::array<QLabel *, legion::MetricCount> values{};
     auto *form = new QFormLayout;
     for (std::size_t i = 0; i < values.size(); ++i) {
-        values[i] = new QLabel;
+        values[i] = new QLabel(QObject::tr("Waiting for data"));
         values[i]->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         values[i]->setAccessibleName(names[i]);
         form->addRow(names[i], values[i]);
@@ -95,11 +101,23 @@ int main(int argc, char **argv)
     layout->addLayout(form);
     layout->addStretch();
 
+    legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
-    const auto refresh = [&] {
-        const auto snapshot = legion::simulate(tick++, scenario);
+    QFutureWatcher<legion::Snapshot> watcher;
+    bool polling = false;
+    QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
+        const auto snapshot = watcher.result();
+        polling = false;
         for (std::size_t i = 0; i < values.size(); ++i)
             values[i]->setText(format(snapshot[i], units[i]));
+    });
+    const auto refresh = [&] {
+        if (!polling) {
+            polling = true;
+            watcher.setFuture(QtConcurrent::run([&] {
+                return simulated ? legion::simulate(tick++, scenario) : linuxTelemetry.sample();
+            }));
+        }
     };
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
@@ -107,5 +125,8 @@ int main(int argc, char **argv)
     timer.start(1000);
     window.resize(560, 360);
     window.show();
-    return app.exec();
+    const int result = app.exec();
+    timer.stop();
+    watcher.waitForFinished();
+    return result;
 }
