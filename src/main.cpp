@@ -146,9 +146,10 @@ int main(int argc, char **argv)
     const std::array<QString, legion::MetricCount> names{
         QObject::tr("CPU usage"), QObject::tr("Integrated GPU usage"),
         QObject::tr("Discrete GPU usage"), QObject::tr("CPU temperature"),
-        QObject::tr("Fan speed"), QObject::tr("Battery charge")
+        QObject::tr("Fan 1 speed"), QObject::tr("Battery charge"),
+        QObject::tr("Fan 2 speed"), QObject::tr("Fan 3 speed")
     };
-    const std::array<QString, legion::MetricCount> units{"%", "%", "%", " °C", " RPM", "%"};
+    const std::array<QString, legion::MetricCount> units{"%", "%", "%", " °C", " RPM", "%", " RPM", " RPM"};
     std::array<QLabel *, legion::MetricCount> values{};
     auto *form = new QFormLayout;
     for (std::size_t i = 0; i < values.size(); ++i) {

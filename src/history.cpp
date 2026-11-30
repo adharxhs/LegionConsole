@@ -21,9 +21,10 @@ constexpr auto historyQuery =
     "SELECT time, value FROM samples WHERE metric = ? AND time >= ? ORDER BY time";
 constexpr qint64 hour = 3600000;
 constexpr qint64 day = 24 * hour;
-const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%"};
+const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%", "RPM", "RPM"};
 const std::array<const char *, legion::MetricCount> columns{
-    "cpu_usage", "igpu_usage", "dgpu_usage", "cpu_temperature", "fan_speed", "battery_charge"
+    "cpu_usage", "igpu_usage", "dgpu_usage", "cpu_temperature", "fan_speed", "battery_charge",
+    "fan_2_speed", "fan_3_speed"
 };
 
 class Chart : public QWidget {
@@ -118,7 +119,8 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     metric_ = new QComboBox(this);
     metric_->setAccessibleName(tr("History metric"));
     metric_->addItems({tr("CPU usage"), tr("Integrated GPU usage"), tr("Discrete GPU usage"),
-                       tr("CPU temperature"), tr("Fan speed"), tr("Battery charge")});
+                       tr("CPU temperature"), tr("Fan 1 speed"), tr("Battery charge"),
+                       tr("Fan 2 speed"), tr("Fan 3 speed")});
     layout->addWidget(metric_);
     chart_ = new Chart(database_, *metric_, this);
     layout->addWidget(chart_, 1);

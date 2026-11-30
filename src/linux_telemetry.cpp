@@ -73,8 +73,15 @@ Snapshot LinuxTelemetry::sample()
                 readings[CpuTemperature] = {Status::Available, *temperature / 1000};
         }
         if (name == "legion_hwmon") {
-            if (const auto speed = read<int>(device / "fan1_input"); speed && *speed >= 0)
-                readings[FanSpeed] = {Status::Available, static_cast<double>(*speed)};
+            constexpr std::array fans{FanSpeed, SecondFanSpeed, ThirdFanSpeed};
+            for (std::size_t i = 0; i < fans.size(); ++i) {
+                const auto input = device / ("fan" + std::to_string(i + 1) + "_input");
+                std::error_code error;
+                if (const auto speed = read<int>(input); speed && *speed >= 0)
+                    readings[fans[i]] = {Status::Available, static_cast<double>(*speed)};
+                else if (!fs::exists(input, error) && !error)
+                    readings[fans[i]] = {Status::Unsupported};
+            }
         }
     });
 

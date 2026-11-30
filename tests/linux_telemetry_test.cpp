@@ -25,6 +25,7 @@ private slots:
         write("sys/class/power_supply/BAT1/capacity", "0\n");
         write("sys/class/hwmon/hwmon2/name", "legion_hwmon\n");
         write("sys/class/hwmon/hwmon2/fan1_input", "1600\n");
+        write("sys/class/hwmon/hwmon2/fan2_input", "2100\n");
         write("sys/class/hwmon/hwmon3/name", "k10temp\n");
         write("sys/class/hwmon/hwmon3/temp1_input", "48000\n");
 
@@ -34,6 +35,8 @@ private slots:
         QCOMPARE(first[legion::Battery].status, legion::Status::Available);
         QCOMPARE(first[legion::Battery].value, 0.0);
         QCOMPARE(first[legion::FanSpeed].value, 1600.0);
+        QCOMPARE(first[legion::SecondFanSpeed].value, 2100.0);
+        QCOMPARE(first[legion::ThirdFanSpeed].status, legion::Status::Unsupported);
         QCOMPARE(first[legion::CpuTemperature].value, 48.0);
         QCOMPARE(first[legion::GpuUsage].status, legion::Status::Unsupported);
 
