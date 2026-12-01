@@ -9,6 +9,13 @@ int main()
     const auto later = simulate(8, Scenario::Normal);
     const auto limited = simulate(0, Scenario::Limited);
     const auto timeout = simulate(0, Scenario::Timeout);
+    const auto normalIndicators = simulateIndicators(0, Scenario::Normal);
+    if (first[FanSpeed].status != Status::Available || first[SecondFanSpeed].status != Status::Available
+        || first[ThirdFanSpeed].status != Status::Unsupported || timeout[ThirdFanSpeed].status != Status::Unsupported
+        || normalIndicators.fanMax[2]) {
+        std::cerr << "The LOQ simulator must expose two fans\n";
+        return 1;
+    }
 
     const auto discreteOnly = simulate(0, Scenario::DiscreteOnly);
     const auto discreteIndicators = simulateIndicators(0, Scenario::DiscreteOnly);

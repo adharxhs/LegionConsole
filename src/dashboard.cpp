@@ -281,6 +281,8 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     for (std::size_t i = 0; i < fans_.size(); ++i) {
         fans_[i] = new Gauge(tr("Fan %1").arg(i + 1));
         fanRow->addWidget(fans_[i], 1);
+        if (i == 2)
+            fans_[i]->hide();
     }
     thermal->addLayout(fanRow);
     right->addWidget(thermal->parentWidget());
@@ -357,7 +359,8 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     for (std::size_t i = 0; i < fans_.size(); ++i) {
         const auto speed = snapshot[fanMetrics[i]];
         fans_[i]->setValue(format(speed, tr(" RPM")), fraction(speed, indicators.fanMax[i]));
-        fans_[i]->setVisible(speed.status != Unsupported);
+        if (speed.status != Missing || i < 2)
+            fans_[i]->setVisible(speed.status != Unsupported);
     }
 
     graphicsEmpty_->setVisible(indicators.gpus.empty());

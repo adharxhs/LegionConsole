@@ -13,7 +13,7 @@ Snapshot simulate(unsigned tick, Scenario scenario)
         {Available, double(1450 + tick % 19 * 90)},
         {Available, double(76 - tick / 60 % 8)},
         {Available, double(1570 + tick % 19 * 90)},
-        {Available, double(1320 + tick % 19 * 80)},
+        {Unsupported},
         {Available, 12.5 + tick % 14},
         {Available, 30.0 + (tick % 6) / 10.0},
     }};
@@ -26,11 +26,11 @@ Snapshot simulate(unsigned tick, Scenario scenario)
         readings[BatteryPower] = {Missing};
         readings[BatteryTemperature] = {Missing};
         readings[SecondFanSpeed] = {Unsupported};
-        readings[ThirdFanSpeed] = {Unsupported};
     }
     if (scenario == Scenario::Timeout) {
         for (auto &reading : readings)
-            reading.status = Stale;
+            if (reading.status == Available)
+                reading.status = Stale;
     }
     return readings;
 }
@@ -43,7 +43,9 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
     const auto status = scenario == Scenario::Timeout ? Status::Stale : Status::Available;
     for (unsigned i = 0; i < 8; ++i)
         indicators.cores.emplace_back(i, Reading{status, double((tick * 4 + i * 13) % 95)});
-    indicators.fanMax = {5200, 5200, 4600};
+    indicators.fanMax[0] = 5200;
+    if (scenario != Scenario::Limited)
+        indicators.fanMax[1] = 5200;
     indicators.gpuTemperature = {status, double(43 + tick % 30)};
     if (status == Status::Available) {
         indicators.ramGiB = Capacity{7.2 + (tick % 8) / 10.0, 16};

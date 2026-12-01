@@ -136,7 +136,6 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     metric_->addItem(tr("Battery power"), int(legion::BatteryPower));
     metric_->addItem(tr("Battery temperature"), int(legion::BatteryTemperature));
     metric_->addItem(tr("Fan 2 speed"), int(legion::SecondFanSpeed));
-    metric_->addItem(tr("Fan 3 speed"), int(legion::ThirdFanSpeed));
     range_ = new QComboBox(this);
     range_->setAccessibleName(tr("History time range"));
     range_->addItem(tr("Last 15 minutes"), hour / 4);
@@ -184,7 +183,7 @@ HistoryPage::~HistoryPage()
 
 void HistoryPage::record(const legion::Snapshot &snapshot)
 {
-    const auto updateGpu = [&](legion::Metric metric, const QString &name) {
+    const auto updateOptionalMetric = [&](legion::Metric metric, const QString &name) {
         const auto index = metric_->findData(int(metric));
         const bool supported = snapshot[metric].status != legion::Status::Unsupported;
         if (supported && index < 0)
@@ -192,8 +191,10 @@ void HistoryPage::record(const legion::Snapshot &snapshot)
         else if (!supported && index >= 0)
             metric_->removeItem(index);
     };
-    updateGpu(legion::IntegratedGpuUsage, tr("Integrated GPU usage"));
-    updateGpu(legion::GpuUsage, tr("Discrete GPU usage"));
+    if (snapshot[legion::ThirdFanSpeed].status != legion::Status::Missing)
+        updateOptionalMetric(legion::ThirdFanSpeed, tr("Fan 3 speed"));
+    updateOptionalMetric(legion::IntegratedGpuUsage, tr("Integrated GPU usage"));
+    updateOptionalMetric(legion::GpuUsage, tr("Discrete GPU usage"));
 
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < 10000))
@@ -208,8 +209,9 @@ void HistoryPage::record(const legion::Snapshot &snapshot)
     bool saved = true;
     for (std::size_t i = 0; i < snapshot.size() && saved; ++i) {
         const auto reading = snapshot[i];
-        if ((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
-            && reading.status == legion::Status::Unsupported)
+        if (((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
+                && reading.status == legion::Status::Unsupported)
+            || (i == legion::ThirdFanSpeed && metric_->findData(int(legion::ThirdFanSpeed)) < 0))
             continue;
         insert.bindValue(0, now);
         insert.bindValue(1, static_cast<int>(i));
