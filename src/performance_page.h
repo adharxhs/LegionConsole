@@ -4,8 +4,8 @@
 
 #include <QWidget>
 
+class QComboBox;
 class QLabel;
-class QTableWidget;
 
 class PerformancePage final : public QWidget {
 public:
@@ -13,7 +13,11 @@ public:
     void updateReadings(const legion::Indicators &indicators);
 
 private:
+    void showPolicy(int index);
+
+    QLabel *profiles_;
     QLabel *boost_;
-    QTableWidget *profiles_;
-    QTableWidget *policies_;
+    QComboBox *policies_;
+    QLabel *policyDetails_;
+    std::vector<legion::CpuPolicy> currentPolicies_;
 };
