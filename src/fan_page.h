@@ -6,7 +6,6 @@
 #include <QWidget>
 
 class QLabel;
-class QPushButton;
 class QTableWidget;
 class FanPreview;
 
@@ -16,12 +15,11 @@ public:
     ~FanPage() override;
 
 private:
-    void refresh();
+    void loadCurve();
     void showCurve(const std::vector<legion::FanCurvePoint> &points);
 
     bool simulated_;
     QLabel *status_;
-    QPushButton *refresh_;
     FanPreview *preview_;
     QTableWidget *table_;
     QFutureWatcher<std::vector<legion::FanCurvePoint>> watcher_;

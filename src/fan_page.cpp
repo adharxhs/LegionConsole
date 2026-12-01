@@ -3,7 +3,6 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPainter>
-#include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -35,9 +34,9 @@ protected:
         painter.drawText(QPointF(0, area.bottom()), "0");
         painter.drawText(QPointF(area.left(), area.bottom() + 18), "0 °C");
         painter.drawText(QRectF(0, area.bottom(), width(), 22), Qt::AlignRight, "127 °C");
-        const bool dark = palette().color(QPalette::Window).lightness() < 128;
-        const std::array colors{QColor(dark ? "#81e0d3" : "#00796f"),
-                                QColor(dark ? "#ffaa79" : "#ab420d")};
+        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
+        const std::array colors{QColor(dark ? "#e4ae5c" : "#835507"),
+                                QColor(dark ? "#a4bcec" : "#3c5790")};
         for (std::size_t fan = 0; fan < colors.size(); ++fan) {
             painter.setPen(QPen(QColor(colors[fan]), 2));
             std::optional<QPointF> prior;
@@ -64,11 +63,13 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 20, 24, 24);
-    status_ = new QLabel(tr("Read the active fan curve from the driver."));
+    auto *title = new QLabel(tr("Fan curve"));
+    title->setObjectName("panelTitle");
+    layout->addWidget(title);
+    status_ = new QLabel(tr("Reading fan curve…"));
+    status_->setObjectName("secondary");
     status_->setWordWrap(true);
     layout->addWidget(status_);
-    refresh_ = new QPushButton(tr("Read fan curve"));
-    layout->addWidget(refresh_, 0, Qt::AlignLeft);
 
     preview_ = new FanPreview;
     layout->addWidget(preview_);
@@ -83,11 +84,10 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     preview_->hide();
     table_->hide();
 
-    connect(refresh_, &QPushButton::clicked, this, &FanPage::refresh);
     connect(&watcher_, &QFutureWatcherBase::finished, this, [this] {
         showCurve(watcher_.result());
-        refresh_->setEnabled(true);
     });
+    loadCurve();
 }
 
 FanPage::~FanPage()
@@ -95,10 +95,8 @@ FanPage::~FanPage()
     watcher_.waitForFinished();
 }
 
-void FanPage::refresh()
+void FanPage::loadCurve()
 {
-    refresh_->setEnabled(false);
-    status_->setText(tr("Reading fan curve…"));
     const bool simulated = simulated_;
     watcher_.setFuture(QtConcurrent::run([simulated] {
         if (!simulated)
@@ -116,8 +114,8 @@ void FanPage::refresh()
 void FanPage::showCurve(const std::vector<legion::FanCurvePoint> &points)
 {
     status_->setText(points.empty() ? tr("The driver did not report a complete active fan curve.")
-        : simulated_ ? tr("Simulated curve · Fan 1 teal · Fan 2 orange")
-                     : tr("Active curve · Read only · Fan 1 teal · Fan 2 orange"));
+        : simulated_ ? tr("Simulated curve · Fan 1 amber · Fan 2 blue")
+                     : tr("Active curve · Read only · Fan 1 amber · Fan 2 blue"));
     preview_->setPoints(points);
     preview_->setVisible(!points.empty());
     table_->setVisible(!points.empty());

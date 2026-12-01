@@ -1,17 +1,28 @@
 #include "console_navigation.h"
 #include "desktop_pages.h"
+#include "fan_page.h"
 #include "network_page.h"
 
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QtTest>
 
 class DesktopPagesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void loadsFanCurveBeforeOpeningPage()
+    {
+        FanPage page(true);
+        auto *table = page.findChild<QTableWidget *>();
+        QVERIFY(table);
+        QTRY_COMPARE(table->rowCount(), 7);
+        QVERIFY(page.findChildren<QPushButton *>().isEmpty());
+    }
+
     void navigatesAndAppliesSimulatedControls()
     {
         ConsoleNavigation console;

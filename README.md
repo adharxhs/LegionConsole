@@ -6,7 +6,7 @@ The Battery tab shows external power, charging state, power draw, temperature, b
 
 The Power page lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
 
-The Fans tab reads the active curve on demand and displays raw PWM with the driver-reported temperature thresholds.
+The Fans page loads the active curve in the background at launch and displays raw PWM with the driver-reported temperature thresholds.
 
 The left sidebar includes Graphics, Display, Audio, Lighting, and Network. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting sets keyboard brightness when UPower exposes it. Network reads connection status and controls the Wi-Fi radio through NetworkManager. These integrations are optional and the simulator keeps changes in memory.
 
