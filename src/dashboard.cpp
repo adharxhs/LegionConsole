@@ -116,10 +116,10 @@ private:
             const QRectF arc((width() - diameter) / 2, 6, diameter, diameter);
             constexpr int start = 210 * 16;
             constexpr int span = -240 * 16;
-            painter.setPen(QPen(palette().color(QPalette::Mid), 5, Qt::SolidLine, Qt::RoundCap));
+            painter.setPen(QPen(window()->palette().color(QPalette::Mid), 5, Qt::SolidLine, Qt::RoundCap));
             painter.drawArc(arc, start, span);
             if (fraction && *fraction > 0) {
-                painter.setPen(QPen(palette().color(QPalette::Highlight), 5, Qt::SolidLine, Qt::RoundCap));
+                painter.setPen(QPen(window()->palette().color(QPalette::Highlight), 5, Qt::SolidLine, Qt::RoundCap));
                 painter.drawArc(arc, start, int(span * std::clamp(*fraction, 0.0, 1.0)));
             }
         }
@@ -195,7 +195,7 @@ void updateCoreCell(QLabel &cell, unsigned index, legion::Reading usage)
     };
     const QColor fill(blend(base.red(), accent.red()), blend(base.green(), accent.green()),
                       blend(base.blue(), accent.blue()));
-    const auto style = QStringLiteral("background: %1; color: %2; border-radius: 5px; padding: 4px 3px;")
+    const auto style = QStringLiteral("background: %1; color: %2; border-radius: 2px; padding: 4px 3px;")
         .arg(fill.name(), palette.color(QPalette::Text).name());
     if (cell.styleSheet() != style)
         cell.setStyleSheet(style);
@@ -211,10 +211,10 @@ void setTemperature(QLabel &label, legion::Reading value)
     const double heat = std::clamp((value.value - 40) / 55, 0.0, 1.0);
     // Transition from blue to amber to red across the common laptop temperature range.
     const double hue = heat < .65 ? 205 - heat / .65 * 173 : 32 * (1 - heat) / .35;
-    const bool dark = label.palette().color(QPalette::Window).lightness() < 128;
+    const bool dark = label.window()->palette().color(QPalette::Window).lightness() < 128;
     const auto foreground = QColor::fromHsvF(hue / 360, dark ? .52 : .9, dark ? .99 : .33);
     const auto background = QColor::fromHsvF(hue / 360, dark ? .55 : .20, dark ? .22 : .96);
-    label.setStyleSheet(QStringLiteral("color: %1; background: %2; border-radius: 7px; padding: 5px 9px;")
+    label.setStyleSheet(QStringLiteral("color: %1; background: %2; border-radius: 3px; padding: 5px 9px;")
                         .arg(foreground.name(), background.name()));
 }
 
@@ -439,82 +439,104 @@ void Dashboard::setPanelVisible(OverviewPanel panel, bool visible)
 
 void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
 {
-    const QString navigationStyle = QStringLiteral(R"(
-        QFrame#consoleSidebar { background: palette(base); border-right: 1px solid palette(mid); }
-        QLabel#consoleBrand { font-size: 13pt; font-weight: 700; padding-left: 7px; }
-        QListWidget#consoleNavigation { background: palette(base); outline: 0; }
-        QListWidget#consoleNavigation::item { padding: 0 9px; border-radius: 7px; }
-        QListWidget#consoleNavigation::item:hover:!selected { background: palette(alternate-base); }
-        QListWidget#consoleNavigation::item:selected {
-            color: palette(highlighted-text); background: palette(highlight);
-        }
-        QListWidget#consoleNavigation::item:focus { border: 1px solid palette(mid); }
-    )");
-    window.setStyleSheet(navigationStyle);
-    window.setPalette(QApplication::palette());
-    if (appearance == ConsoleAppearance::System)
-        return;
-
-    const bool light = appearance == ConsoleAppearance::Light;
-    if (light) {
-        QPalette palette = QApplication::palette();
-        palette.setColor(QPalette::Window, QColor("#f1f4f6"));
-        palette.setColor(QPalette::WindowText, QColor("#14252d"));
-        palette.setColor(QPalette::Base, QColor("#ffffff"));
-        palette.setColor(QPalette::AlternateBase, QColor("#f2f5f6"));
-        palette.setColor(QPalette::Text, QColor("#14252d"));
-        palette.setColor(QPalette::Button, QColor("#e1e8ea"));
-        palette.setColor(QPalette::ButtonText, QColor("#14252d"));
-        palette.setColor(QPalette::Highlight, QColor("#00796f"));
-        palette.setColor(QPalette::HighlightedText, Qt::white);
-        palette.setColor(QPalette::Mid, QColor("#bbc9cd"));
+    window.setStyleSheet({});
+    QPalette palette = QApplication::palette();
+    if (appearance == ConsoleAppearance::System) {
         window.setPalette(palette);
-        window.setStyleSheet(navigationStyle + QStringLiteral(R"(
-            QFrame#panel { background: #ffffff; border: 1px solid #c5d1d5; border-radius: 12px; }
-            QLabel#heading { font-size: 19pt; font-weight: 700; }
-            QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
-            QLabel#secondary { color: #4b5e67; }
-            QLabel#reading { font-weight: 600; }
-            QProgressBar { border: 0; border-radius: 3px; background: #d4dfe1; }
-            QProgressBar::chunk { border-radius: 3px; background: #00796f; }
-        )"));
         return;
     }
 
-    QPalette palette = QApplication::palette();
-    palette.setColor(QPalette::Window, QColor("#10181f"));
-    palette.setColor(QPalette::WindowText, QColor("#e9f1f5"));
-    palette.setColor(QPalette::Base, QColor("#151f27"));
-    palette.setColor(QPalette::AlternateBase, QColor("#1a252e"));
-    palette.setColor(QPalette::Text, QColor("#e9f1f5"));
-    palette.setColor(QPalette::Button, QColor("#1c2a34"));
-    palette.setColor(QPalette::ButtonText, QColor("#e9f1f5"));
-    palette.setColor(QPalette::Highlight, QColor("#6bdccd"));
-    palette.setColor(QPalette::Mid, QColor("#38454e"));
-    palette.setColor(QPalette::HighlightedText, QColor("#10181f"));
-    window.setPalette(palette);
-
-    window.setStyleSheet(navigationStyle + QStringLiteral(R"(
-        QWidget { color: #e9f1f5; }
-        QMainWindow, QScrollArea > QWidget > QWidget { background: #10181f; }
-        QFrame#consoleSidebar, QListWidget#consoleNavigation { background: #151f27; }
-        QFrame#consoleSidebar { border-right-color: #314049; }
-        QListWidget#consoleNavigation::item:hover:!selected { background: #223541; }
-        QListWidget#consoleNavigation::item:selected { color: #10181f; background: #86e5d8; }
-        QFrame#panel { background: #1a252e; border: 1px solid #314049; border-radius: 12px; }
-        QLabel#heading { font-size: 19pt; font-weight: 700; }
-        QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
-        QLabel#secondary { color: #aabcc8; }
-        QLabel#reading { font-weight: 600; }
-        QProgressBar { border: 0; border-radius: 3px; background: #38454e; }
-        QProgressBar::chunk { border-radius: 3px; background: #81e0d3; }
-        QTableWidget { border: 1px solid #314049; gridline-color: #314049; }
-        QHeaderView::section { background: #1c2a34; color: #e9f1f5; padding: 6px; border: 0; }
-        QPlainTextEdit, QComboBox, QPushButton {
-            background: #1c2a34; border: 1px solid #435765; border-radius: 6px; padding: 8px 12px;
+    const bool light = appearance == ConsoleAppearance::Light;
+    const auto color = [light](const char *day, const char *night) {
+        return QColor(light ? day : night);
+    };
+    palette.setColor(QPalette::Window, color("#f1efe9", "#191918"));
+    palette.setColor(QPalette::WindowText, color("#272620", "#f1eee6"));
+    palette.setColor(QPalette::Base, color("#fcfaf5", "#20201f"));
+    palette.setColor(QPalette::AlternateBase, color("#eae6dc", "#292927"));
+    palette.setColor(QPalette::Text, palette.color(QPalette::WindowText));
+    palette.setColor(QPalette::Button, color("#e9e4d8", "#30302c"));
+    palette.setColor(QPalette::ButtonText, palette.color(QPalette::WindowText));
+    palette.setColor(QPalette::Highlight, color("#835507", "#e4ae5c"));
+    palette.setColor(QPalette::HighlightedText, color("#ffffff", "#1c1810"));
+    palette.setColor(QPalette::Mid, color("#c8c1b4", "#44433e"));
+    palette.setColor(QPalette::Shadow, color("#a39b8c", "#68665c"));
+    palette.setColor(QPalette::PlaceholderText, color("#625b4e", "#b8b2a5"));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, color("#777267", "#8e8a80"));
+    QString style = QStringLiteral(R"(
+        QWidget { color: @text; }
+        QMainWindow, QScrollArea > QWidget > QWidget { background: @window; }
+        QFrame#consoleSidebar, QListWidget#consoleNavigation { background: @base; }
+        QFrame#consoleSidebar { border-right: 1px solid @mid; }
+        QLabel#consoleBrand { font-size: 13pt; font-weight: 700; padding-left: 8px; }
+        QListWidget#consoleNavigation { outline: 0; }
+        QListWidget#consoleNavigation::item {
+            padding: 0 8px;
+            border: 1px solid transparent;
+            border-left: 3px solid transparent;
         }
-        QPushButton:hover { background: #273b48; }
-        QPushButton:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #6bdccd; }
-        QPushButton:disabled, QComboBox:disabled { color: #8798a4; }
-    )"));
+        QListWidget#consoleNavigation::item:hover:!selected { background: @alternate; }
+        QListWidget#consoleNavigation::item:selected {
+            color: @accent;
+            background: @alternate;
+            border-left-color: @accent;
+        }
+        QListWidget#consoleNavigation::item:focus { border-bottom-color: @edge; }
+
+        QFrame#panel { background: @base; border: 1px solid @mid; border-radius: 4px; }
+        QLabel#heading { font-size: 21pt; font-weight: 700; }
+        QLabel#panelTitle { font-size: 13pt; font-weight: 700; }
+        QLabel#secondary { color: @muted; }
+        QLabel#reading { font-weight: 600; }
+
+        QPushButton {
+            background: @button;
+            color: @text;
+            border: 1px solid @edge;
+            border-radius: 2px;
+            padding: 7px 13px;
+            font-weight: 600;
+        }
+        QPushButton:hover, QPushButton:focus { border-color: @accent; }
+        QPushButton:pressed, QPushButton:default {
+            color: @highlightedText;
+            background: @accent;
+            border-color: @accent;
+        }
+        QPushButton:disabled { background: @base; color: @disabled; border-color: @mid; }
+
+        QPlainTextEdit, QComboBox, QSpinBox {
+            background: @base;
+            color: @text;
+            border: 1px solid @mid;
+            border-radius: 2px;
+            padding: 6px 9px;
+        }
+        QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
+        QTableWidget {
+            background: @base;
+            alternate-background-color: @alternate;
+            border: 1px solid @mid;
+            gridline-color: @mid;
+        }
+        QHeaderView::section { background: @button; color: @text; padding: 6px; border: 0; }
+        QProgressBar { border: 0; background: @mid; }
+        QProgressBar::chunk { background: @accent; }
+        QSlider::groove:horizontal { height: 4px; background: @mid; }
+        QSlider::sub-page:horizontal { background: @accent; }
+        QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: @accent; }
+        QSlider::handle:horizontal:disabled { background: @edge; }
+        QSlider:focus { outline: 1px solid @accent; }
+    )");
+    const std::pair<const char *, QPalette::ColorRole> colors[]{
+        {"@window", QPalette::Window}, {"@text", QPalette::Text}, {"@base", QPalette::Base},
+        {"@alternate", QPalette::AlternateBase}, {"@button", QPalette::Button}, {"@mid", QPalette::Mid},
+        {"@edge", QPalette::Shadow}, {"@muted", QPalette::PlaceholderText},
+        {"@highlightedText", QPalette::HighlightedText}, {"@accent", QPalette::Highlight}
+    };
+    for (const auto &[token, role] : colors)
+        style.replace(QLatin1String(token), palette.color(role).name());
+    style.replace(QStringLiteral("@disabled"), palette.color(QPalette::Disabled, QPalette::ButtonText).name());
+    window.setStyleSheet(style);
+    window.setPalette(palette);
 }
