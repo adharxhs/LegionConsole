@@ -8,7 +8,7 @@ The Power page lists the kernel platform profiles and CPU frequency policies, in
 
 The Fans tab reads the active curve on demand and displays raw PWM with the driver-reported temperature thresholds.
 
-The left sidebar includes Graphics, Display, Audio, and Lighting. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting sets keyboard brightness when UPower exposes it. These integrations are optional and the simulator keeps changes in memory.
+The left sidebar includes Graphics, Display, Audio, Lighting, and Network. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting sets keyboard brightness when UPower exposes it. Network reads connection status and controls the Wi-Fi radio through NetworkManager. These integrations are optional and the simulator keeps changes in memory.
 
 ## Build and run
 

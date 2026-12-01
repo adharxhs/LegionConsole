@@ -2,6 +2,7 @@
 #include "dashboard.h"
 #include "console_navigation.h"
 #include "desktop_pages.h"
+#include "network_page.h"
 #include "control/charging.h"
 #include "control/charging_bus.h"
 #include "history.h"
@@ -145,6 +146,7 @@ PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario, bool simu
 
 int main(int argc, char **argv)
 {
+    QApplication::setAttribute(Qt::AA_UseStyleSheetPropagationInWidgetStyles);
     QApplication app(argc, argv);
     app.setApplicationName("Legion Console");
     app.setApplicationVersion("0.1.0");
@@ -219,6 +221,7 @@ int main(int argc, char **argv)
     navigation->addPage(graphics, QObject::tr("Graphics"), "video-display");
     navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display"), "preferences-desktop-display");
     navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio-volume-high");
+    navigation->addPage(makeNetworkPage(simulated), QObject::tr("Network"), "network-wireless");
     auto *history = new HistoryPage(simulated, navigation);
     navigation->addPage(history, QObject::tr("History"), "view-history");
 

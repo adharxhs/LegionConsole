@@ -1,5 +1,6 @@
 #include "console_navigation.h"
 #include "desktop_pages.h"
+#include "network_page.h"
 
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -17,9 +18,11 @@ private slots:
         auto *audio = makeAudioPage(true);
         auto *display = makeDisplayPage(true);
         auto *lighting = makeLightingPage(true);
+        auto *network = makeNetworkPage(true);
         console.addPage(audio, "Audio", {});
         console.addPage(display, "Display", {});
         console.addPage(lighting, "Lighting", {});
+        console.addPage(network, "Network", {});
         console.show();
 
         auto *navigation = console.findChild<QListWidget *>();
@@ -60,6 +63,19 @@ private slots:
         navigation->setCurrentRow(0);
         navigation->setCurrentRow(2);
         QCOMPARE(brightness->value(), 2);
+
+        navigation->setCurrentRow(3);
+        QVERIFY(network->isVisible());
+        for (auto *button : network->findChildren<QPushButton *>()) {
+            if (button->text() == "Turn Wi-Fi off") {
+                button->click();
+                QCOMPARE(button->text(), "Turn Wi-Fi on");
+                button->click();
+                QCOMPARE(button->text(), "Turn Wi-Fi off");
+                return;
+            }
+        }
+        QFAIL("Wi-Fi control unavailable");
     }
 };
 

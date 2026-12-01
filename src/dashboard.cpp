@@ -447,6 +447,10 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
     window.setStyleSheet(navigationStyle + QStringLiteral(R"(
         QWidget { color: #e9f1f5; }
         QMainWindow, QScrollArea > QWidget > QWidget { background: #10181f; }
+        QFrame#consoleSidebar, QListWidget#consoleNavigation { background: #151f27; }
+        QFrame#consoleSidebar { border-right-color: #314049; }
+        QListWidget#consoleNavigation::item:hover:!selected { background: #223541; }
+        QListWidget#consoleNavigation::item:selected { color: #10181f; background: #86e5d8; }
         QFrame#panel { background: #1a252e; border: 1px solid #314049; border-radius: 12px; }
         QLabel#heading { font-size: 19pt; font-weight: 700; }
         QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
