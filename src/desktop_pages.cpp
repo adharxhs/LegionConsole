@@ -46,6 +46,7 @@ public:
         connect(value_, &QSpinBox::valueChanged, slider_, &QSlider::setValue);
         connect(slider_, &QSlider::valueChanged, value_, &QSpinBox::setValue);
         apply_ = new QPushButton(tr("Apply"));
+        apply_->setProperty("primaryAction", true);
         apply_->setAccessibleName(tr("Apply %1 level").arg(title));
         mute_ = new QPushButton(tr("Mute"));
         mute_->setAccessibleName(tr("Toggle %1 mute").arg(title));

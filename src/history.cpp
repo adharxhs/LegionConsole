@@ -152,6 +152,7 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Live telemetry is retained for 24 hours"), this);
     layout->addWidget(status_);
     export_ = new QPushButton(tr("Export selected range as CSV"), this);
+    export_->setProperty("primaryAction", true);
     layout->addWidget(export_, 0, Qt::AlignLeft);
 
     bool ready = !database_.databaseName().isEmpty() && database_.open();

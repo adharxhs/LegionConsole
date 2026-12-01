@@ -6,6 +6,7 @@
 
 class Gauge;
 class QGridLayout;
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
 class QResizeEvent;
@@ -29,6 +30,7 @@ protected:
 
 private:
     void arrangeCoreCells();
+    void arrangePanels(bool stacked);
 
     struct GpuView {
         QWidget *container;
@@ -38,6 +40,9 @@ private:
     };
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
+    QHBoxLayout *panelsLayout_;
+    std::array<QVBoxLayout *, 2> panelColumns_;
+    bool stacked_ = false;
     Gauge *cpu_;
     Gauge *ram_;
     std::array<Gauge *, 3> fans_;
