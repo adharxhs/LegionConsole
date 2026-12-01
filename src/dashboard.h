@@ -8,6 +8,7 @@ class Gauge;
 class QGridLayout;
 class QLabel;
 class QPushButton;
+class QResizeEvent;
 class QVBoxLayout;
 class ReadingBar;
 
@@ -23,7 +24,12 @@ public:
     void showConservationResult(const QString &text);
     void setPanelVisible(OverviewPanel panel, bool visible);
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    void arrangeCoreCells();
+
     struct GpuView {
         QWidget *container;
         Gauge *usage;
@@ -36,7 +42,8 @@ private:
     Gauge *ram_;
     std::array<Gauge *, 3> fans_;
     QGridLayout *coresLayout_;
-    std::vector<Gauge *> cores_;
+    std::vector<QLabel *> cores_;
+    int coreColumns_ = 8;
     QVBoxLayout *graphicsLayout_;
     QLabel *graphicsEmpty_;
     std::vector<GpuView> gpus_;

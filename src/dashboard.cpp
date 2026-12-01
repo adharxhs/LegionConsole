@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QColor>
 #include <QApplication>
 #include <QScrollArea>
@@ -92,11 +93,9 @@ public:
         value_->setAccessibleName(name);
     }
 
-    void setValue(const QString &text, std::optional<double> fraction, const QString &detail = {})
+    void setValue(const QString &text, std::optional<double> fraction)
     {
         value_->setText(text);
-        value_->setAccessibleDescription(detail);
-        setToolTip(detail);
         dial_->fraction = fraction;
         dial_->update();
     }
@@ -176,6 +175,32 @@ std::optional<double> fraction(legion::Reading reading, std::optional<double> ma
     return reading.value / *maximum;
 }
 
+void updateCoreCell(QLabel &cell, unsigned index, legion::Reading usage)
+{
+    const auto name = QObject::tr("CPU %1").arg(index);
+    const auto detail = format(usage, "%");
+    const bool available = usage.status == legion::Status::Available;
+    const auto percent = available ? QString::number(qRound(usage.value)) + '%' : QStringLiteral("—");
+    cell.setText(QStringLiteral("%1\n%2").arg(name, percent));
+    cell.setAccessibleName(name);
+    cell.setAccessibleDescription(detail);
+    cell.setToolTip(QObject::tr("%1 · %2").arg(name, detail));
+
+    const auto palette = cell.window()->palette();
+    const auto base = palette.color(QPalette::Window);
+    const auto accent = palette.color(QPalette::Highlight);
+    const double intensity = available ? 0.08 + std::clamp(usage.value, 0.0, 100.0) * 0.0024 : 0;
+    const auto blend = [intensity](int background, int highlight) {
+        return qRound(background + (highlight - background) * intensity);
+    };
+    const QColor fill(blend(base.red(), accent.red()), blend(base.green(), accent.green()),
+                      blend(base.blue(), accent.blue()));
+    const auto style = QStringLiteral("background: %1; color: %2; border-radius: 5px; padding: 4px 3px;")
+        .arg(fill.name(), palette.color(QPalette::Text).name());
+    if (cell.styleSheet() != style)
+        cell.setStyleSheet(style);
+}
+
 void setTemperature(QLabel &label, legion::Reading value)
 {
     label.setText(format(value, QObject::tr(" °C")));
@@ -223,21 +248,21 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     for (auto *column : {left, right})
         column->setSpacing(14);
     columns->setSpacing(14);
-    columns->addLayout(left, 3);
-    columns->addLayout(right, 2);
+    columns->addLayout(left, 5);
+    columns->addLayout(right, 6);
     layout->addLayout(columns);
 
     auto *compute = panel();
     compute->addWidget(label(tr("Processor & memory"), "panelTitle"));
     auto *summary = new QHBoxLayout;
-    cpu_ = new Gauge(tr("CPU usage"));
-    ram_ = new Gauge(tr("RAM usage"));
+    cpu_ = new Gauge(tr("CPU usage"), true);
+    ram_ = new Gauge(tr("RAM usage"), true);
     summary->addWidget(cpu_, 1);
     summary->addWidget(ram_, 1);
     compute->addLayout(summary);
     compute->addWidget(label(tr("Logical CPU usage"), "secondary"));
     coresLayout_ = new QGridLayout;
-    coresLayout_->setSpacing(8);
+    coresLayout_->setSpacing(4);
     compute->addLayout(coresLayout_);
     clock_ = new ReadingBar(tr("Average CPU clock"), tr("MHz"));
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"));
@@ -254,7 +279,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     addRow(*thermal, tr("GPU sensor temperature"), gpuTemperature_);
     auto *fanRow = new QHBoxLayout;
     for (std::size_t i = 0; i < fans_.size(); ++i) {
-        fans_[i] = new Gauge(tr("Fan %1").arg(i + 1), true);
+        fans_[i] = new Gauge(tr("Fan %1").arg(i + 1));
         fanRow->addWidget(fans_[i], 1);
     }
     thermal->addLayout(fanRow);
@@ -302,22 +327,24 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         ram_->setValue(tr("Unavailable"), {});
     }
 
+    const bool coreCountChanged = cores_.size() != indicators.cores.size();
     while (cores_.size() > indicators.cores.size()) {
         delete cores_.back();
         cores_.pop_back();
     }
     for (std::size_t i = 0; i < indicators.cores.size(); ++i) {
         const auto &[index, usage] = indicators.cores[i];
-        const auto name = tr("CPU %1").arg(index);
         if (i == cores_.size()) {
-            auto *meter = new Gauge(name, true);
-            coresLayout_->addWidget(meter, int(i / 8), int(i % 8));
-            cores_.push_back(meter);
+            auto *cell = label(QString(), "coreCell");
+            cell->setAlignment(Qt::AlignCenter);
+            coresLayout_->addWidget(cell, int(i) / coreColumns_, int(i) % coreColumns_);
+            cores_.push_back(cell);
         }
-        cores_[i]->setName(name);
-        const auto text = format(usage, "%");
-        cores_[i]->setValue(usage.status == Available ? text : QStringLiteral("—"), fraction(usage), text);
+        updateCoreCell(*cores_[i], index, usage);
     }
+
+    if (coreCountChanged)
+        arrangeCoreCells();
 
     clock_->setValue(indicators.cpuClockMHz);
     const bool swapDisabled = indicators.swapGiB && indicators.swapGiB->total == 0;
@@ -346,7 +373,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *container = new QWidget;
             auto *row = new QHBoxLayout(container);
             row->setContentsMargins(0, 0, 0, 0);
-            auto *usage = new Gauge(address, true);
+            auto *usage = new Gauge(address);
             auto *bars = new QVBoxLayout;
             auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"));
             auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"));
@@ -362,6 +389,26 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         view.usage->setValue(format(gpu.usage, "%"), fraction(gpu.usage));
         view.clock->setValue(gpu.clockMHz);
         view.vram->setValue(gpu.vram);
+    }
+}
+
+void Dashboard::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    const int columns = event->size().width() < 620 ? 4 : event->size().width() < 780 ? 6 : 8;
+    if (columns != coreColumns_) {
+        coreColumns_ = columns;
+        arrangeCoreCells();
+    }
+}
+
+void Dashboard::arrangeCoreCells()
+{
+    for (int column = 0; column < 8; ++column)
+        coresLayout_->setColumnStretch(column, column < coreColumns_ ? 1 : 0);
+    for (std::size_t i = 0; i < cores_.size(); ++i) {
+        coresLayout_->removeWidget(cores_[i]);
+        coresLayout_->addWidget(cores_[i], int(i) / coreColumns_, int(i) % coreColumns_);
     }
 }
 
