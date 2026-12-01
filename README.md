@@ -4,9 +4,11 @@ Legion Console is a Linux desktop utility in development for Lenovo Legion and L
 
 The Battery tab shows external power, charging state, power draw, temperature, battery health, energy, and cycle count when the hardware reports them. History and CSV export include charge, power, and temperature, with selectable ranges from 15 minutes to 24 hours.
 
-The Performance tab lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
+The Power page lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
 
 The Fans tab reads the active curve on demand and displays raw PWM with the driver-reported temperature thresholds.
+
+The left sidebar includes Graphics, Display, Audio, and Lighting. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting sets keyboard brightness when UPower exposes it. These integrations are optional and the simulator keeps changes in memory.
 
 ## Build and run
 

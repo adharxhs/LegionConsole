@@ -389,7 +389,18 @@ void Dashboard::setPanelVisible(OverviewPanel panel, bool visible)
 
 void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
 {
-    window.setStyleSheet({});
+    const QString navigationStyle = QStringLiteral(R"(
+        QFrame#consoleSidebar { background: palette(base); border-right: 1px solid palette(mid); }
+        QLabel#consoleBrand { font-size: 13pt; font-weight: 700; padding-left: 7px; }
+        QListWidget#consoleNavigation { background: palette(base); outline: 0; }
+        QListWidget#consoleNavigation::item { padding: 0 9px; border-radius: 7px; }
+        QListWidget#consoleNavigation::item:hover:!selected { background: palette(alternate-base); }
+        QListWidget#consoleNavigation::item:selected {
+            color: palette(highlighted-text); background: palette(highlight);
+        }
+        QListWidget#consoleNavigation::item:focus { border: 1px solid palette(mid); }
+    )");
+    window.setStyleSheet(navigationStyle);
     window.setPalette(QApplication::palette());
     if (appearance == ConsoleAppearance::System)
         return;
@@ -408,7 +419,7 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         palette.setColor(QPalette::HighlightedText, Qt::white);
         palette.setColor(QPalette::Mid, QColor("#bbc9cd"));
         window.setPalette(palette);
-        window.setStyleSheet(R"(
+        window.setStyleSheet(navigationStyle + QStringLiteral(R"(
             QFrame#panel { background: #ffffff; border: 1px solid #c5d1d5; border-radius: 12px; }
             QLabel#heading { font-size: 19pt; font-weight: 700; }
             QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
@@ -416,7 +427,7 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
             QLabel#reading { font-weight: 600; }
             QProgressBar { border: 0; border-radius: 3px; background: #d4dfe1; }
             QProgressBar::chunk { border-radius: 3px; background: #00796f; }
-        )");
+        )"));
         return;
     }
 
@@ -433,18 +444,9 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
     palette.setColor(QPalette::HighlightedText, QColor("#10181f"));
     window.setPalette(palette);
 
-    window.setStyleSheet(R"(
+    window.setStyleSheet(navigationStyle + QStringLiteral(R"(
         QWidget { color: #e9f1f5; }
-        QMainWindow, QTabWidget::pane, QScrollArea > QWidget > QWidget { background: #10181f; }
-        QTabWidget::pane { border: 0; border-top: 1px solid #314049; }
-        QTabBar { qproperty-drawBase: 0; }
-        QTabBar::tab {
-            color: #aabcc8; background: #10181f; border-bottom: 2px solid transparent;
-            padding: 12px 19px;
-        }
-        QTabBar::tab:selected { color: #86e5d8; border-bottom-color: #6bdccd; }
-        QTabBar::tab:!selected:hover { background: #1b2832; color: #e9f1f5; }
-        QTabBar::tab:focus { background: #223541; }
+        QMainWindow, QScrollArea > QWidget > QWidget { background: #10181f; }
         QFrame#panel { background: #1a252e; border: 1px solid #314049; border-radius: 12px; }
         QLabel#heading { font-size: 19pt; font-weight: 700; }
         QLabel#panelTitle { font-size: 13pt; font-weight: 650; }
@@ -460,5 +462,5 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QPushButton:hover { background: #273b48; }
         QPushButton:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #6bdccd; }
         QPushButton:disabled, QComboBox:disabled { color: #8798a4; }
-    )");
+    )"));
 }

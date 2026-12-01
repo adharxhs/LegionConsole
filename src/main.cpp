@@ -1,5 +1,7 @@
 #include "battery_page.h"
 #include "dashboard.h"
+#include "console_navigation.h"
+#include "desktop_pages.h"
 #include "control/charging.h"
 #include "control/charging_bus.h"
 #include "history.h"
@@ -31,7 +33,6 @@
 #include <QStandardPaths>
 #include <QSettings>
 #include <QSysInfo>
-#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -204,17 +205,22 @@ int main(int argc, char **argv)
     auto *dashboard = new Dashboard(simulated
         ? QObject::tr("Simulation · %1").arg(mode)
         : QObject::tr("Live telemetry"));
-    auto *tabs = new QTabWidget;
-    window.setCentralWidget(tabs);
-    tabs->addTab(dashboard, QObject::tr("Overview"));
-    auto *performance = new PerformancePage(tabs);
-    tabs->addTab(performance, QObject::tr("Performance"));
-    auto *fans = new FanPage(simulated, tabs);
-    tabs->addTab(fans, QObject::tr("Fans"));
-    auto *batteryPage = new BatteryPage(tabs);
-    tabs->addTab(batteryPage, QObject::tr("Battery"));
-    auto *history = new HistoryPage(simulated, tabs);
-    tabs->addTab(history, QObject::tr("History"));
+    auto *navigation = new ConsoleNavigation;
+    window.setCentralWidget(navigation);
+    navigation->addPage(dashboard, QObject::tr("Overview"), "view-dashboard");
+    auto *performance = new PerformancePage(navigation);
+    navigation->addPage(performance, QObject::tr("Power"), "preferences-system-power-management");
+    auto *fans = new FanPage(simulated, navigation);
+    navigation->addPage(fans, QObject::tr("Fans"), "preferences-system-performance");
+    auto *batteryPage = new BatteryPage(navigation);
+    navigation->addPage(batteryPage, QObject::tr("Battery"), "battery");
+    navigation->addPage(makeLightingPage(simulated), QObject::tr("Lighting"), "input-keyboard");
+    auto *graphics = new GraphicsPage(navigation);
+    navigation->addPage(graphics, QObject::tr("Graphics"), "video-display");
+    navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display"), "preferences-desktop-display");
+    navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio-volume-high");
+    auto *history = new HistoryPage(simulated, navigation);
+    navigation->addPage(history, QObject::tr("History"), "view-history");
 
     auto *diagnosticPage = new QWidget;
     auto *diagnosticLayout = new QVBoxLayout(diagnosticPage);
@@ -228,8 +234,8 @@ int main(int argc, char **argv)
     QObject::connect(copyReport, &QPushButton::clicked, report, [report] {
         QApplication::clipboard()->setText(report->toPlainText());
     });
-    tabs->addTab(diagnosticPage, QObject::tr("Diagnostics"));
-    auto *preferences = new QWidget(tabs);
+    navigation->addPage(diagnosticPage, QObject::tr("Diagnostics"), "utilities-system-monitor");
+    auto *preferences = new QWidget(navigation);
     auto *preferenceLayout = new QFormLayout(preferences);
     preferenceLayout->setContentsMargins(24, 20, 24, 24);
     auto *appearance = new QComboBox;
@@ -277,7 +283,7 @@ int main(int argc, char **argv)
         panelLayout->addWidget(visible);
     }
     preferenceLayout->addRow(QObject::tr("Overview panels"), panelOptions);
-    tabs->addTab(preferences, QObject::tr("Settings"));
+    navigation->addPage(preferences, QObject::tr("Settings"), "preferences-system");
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;
@@ -311,6 +317,7 @@ int main(int argc, char **argv)
         dashboard->updateReadings(sample.telemetry, sample.indicators);
         batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
         performance->updateReadings(sample.indicators);
+        graphics->updateReadings(sample.indicators);
     });
     const auto refresh = [&] {
         if (!polling) {
@@ -368,7 +375,7 @@ int main(int argc, char **argv)
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
     timer.start(1000);
-    window.resize(940, 760);
+    window.resize(1120, 760);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());
     QObject::connect(&app, &QApplication::aboutToQuit, &window, [&] {
