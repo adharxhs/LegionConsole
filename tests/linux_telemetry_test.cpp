@@ -133,6 +133,34 @@ private slots:
         QCOMPARE(indicators.gpus.front().vram->total, 4.0);
     }
 
+    void distinguishesTheLoqPwmReferenceFromTheActiveRpmCeiling()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto write = [&](const QString &path, const QByteArray &value) {
+            const auto filename = root.filePath(path);
+            QVERIFY(QDir().mkpath(QFileInfo(filename).absolutePath()));
+            QFile file(filename);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(value), value.size());
+        };
+        const QString prefix = "sys/class/hwmon/hwmon0/";
+        write("sys/class/dmi/id/product_name", "83JC\n");
+        write("sys/class/dmi/id/bios_version", "PQCN26WW\n");
+        write(prefix + "name", "legion_hwmon\n");
+        write(prefix + "fan1_max", "10000\n");
+        write(prefix + "fan2_max", "10000\n");
+        write(prefix + "auto_points_size", "1\n");
+        write(prefix + "pwm1_auto_point1_temp", "75\n");
+        write(prefix + "pwm1_auto_point1_pwm", "107\n");
+        write(prefix + "pwm2_auto_point1_pwm", "114\n");
+        const auto points = legion::readFanCurve(root.path().toStdString());
+        QCOMPARE(points.size(), 1);
+        const auto ceilings = legion::fanCurveCeilings(points);
+        QCOMPARE(ceilings[0], std::optional(4200));
+        QCOMPARE(ceilings[1], std::optional(4500));
+    }
+
     void readsActiveFanPointsAndRejectsAnIncompleteCurve()
     {
         QTemporaryDir root;

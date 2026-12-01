@@ -100,12 +100,6 @@ public:
         }
     }
 
-    void setName(const QString &name)
-    {
-        name_->setText(name);
-        value_->setAccessibleName(name);
-    }
-
     void setValue(const QString &text, std::optional<double> fraction)
     {
         value_->setText(text);
@@ -379,7 +373,10 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     constexpr std::array fanMetrics{legion::FanSpeed, legion::SecondFanSpeed, legion::ThirdFanSpeed};
     for (std::size_t i = 0; i < fans_.size(); ++i) {
         const auto speed = snapshot[fanMetrics[i]];
-        fans_[i]->setValue(format(speed, tr(" RPM")), fraction(speed, indicators.fanMax[i]));
+        const auto ceiling = indicators.fanMax[i];
+        fans_[i]->setValue(format(speed, tr(" RPM")), fraction(speed, ceiling));
+        fans_[i]->setToolTip(ceiling ? tr("Gauge scale: 0–%1 RPM").arg(*ceiling)
+                                    : tr("No calibrated RPM scale reported"));
         if (speed.status != Missing || i < 2)
             fans_[i]->setVisible(speed.status != Unsupported);
     }
@@ -393,13 +390,19 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     for (std::size_t i = 0; i < indicators.gpus.size(); ++i) {
         const auto &gpu = indicators.gpus[i];
         const auto address = QString::fromStdString(gpu.address);
+        const auto name = gpu.name.empty() ? address : QString::fromStdString(gpu.name);
         if (i == gpus_.size()) {
             auto *container = new QFrame;
             container->setObjectName("telemetryTile");
-            auto *row = new QHBoxLayout(container);
-            row->setContentsMargins(10, 6, 10, 6);
+            auto *group = new QVBoxLayout(container);
+            group->setContentsMargins(10, 6, 10, 6);
+            auto *heading = label(name, "reading");
+            heading->setWordWrap(true);
+            group->addWidget(heading);
+            auto *row = new QHBoxLayout;
             row->setSpacing(14);
-            auto *usage = new Gauge(address);
+            group->addLayout(row);
+            auto *usage = new Gauge(tr("GPU usage"));
             auto *bars = new QVBoxLayout;
             auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"));
             auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"));
@@ -408,11 +411,12 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             row->addWidget(usage, 1);
             row->addLayout(bars, 2);
             graphicsLayout_->addWidget(container);
-            gpus_.push_back({container, usage, clock, vram});
+            gpus_.push_back({container, heading, usage, clock, vram});
         }
         auto &view = gpus_[i];
-        view.usage->setName(address);
-        view.usage->setValue(format(gpu.usage, "%"), fraction(gpu.usage));
+        view.name->setText(name);
+        view.name->setToolTip(address);
+        view.usage->setValue(gpu.runtime == "suspended" ? tr("Suspended") : format(gpu.usage, "%"), fraction(gpu.usage));
         view.clock->setValue(gpu.clockMHz);
         view.vram->setValue(gpu.vram);
     }
@@ -549,7 +553,7 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QPushButton:hover { background: @button; }
         QPushButton:focus { border-color: @accent; }
         QPushButton:pressed { background: @mid; }
-        QPushButton[primaryAction="true"]:enabled {
+        QPushButton[modeControl="true"]:checked:enabled, QPushButton[primaryAction="true"]:enabled {
             background: @accent;
             color: @highlightedText;
         }
@@ -566,13 +570,6 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
             padding: 6px 9px;
         }
         QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
-        QTableWidget {
-            background: @base;
-            alternate-background-color: @alternate;
-            border: 1px solid @mid;
-            gridline-color: @mid;
-        }
-        QHeaderView::section { background: @button; color: @text; padding: 6px; border: 0; }
         QProgressBar { border: 0; background: @mid; }
         QProgressBar::chunk { background: @accent; }
         QSlider::groove:horizontal { height: 4px; background: @mid; }

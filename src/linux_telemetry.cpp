@@ -120,7 +120,8 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
                     readings[fans[i]] = {Status::Unsupported};
                 if (indicators) {
                     const auto max = read<int>(device / ("fan" + std::to_string(i + 1) + "_max"));
-                    if (max && *max > 0)
+                    // 10,000 is the Legion driver's PWM conversion scale on older firmware backends.
+                    if (max && *max > 0 && *max != 10000)
                         indicators->fanMax[i] = *max;
                 }
             }
@@ -265,13 +266,16 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
                 return;
             std::error_code error;
             const auto device = fs::canonical(card / "device", error);
-            if (error || !fs::exists(device / "vendor", error))
+            const auto vendor = read<std::string>(device / "vendor");
+            if (error || !vendor)
                 return;
 
             GpuIndicators gpu;
             gpu.address = device.filename().string();
+            gpu.vendor = *vendor;
+            gpu.runtime = readLine(device / "power/runtime_status");
             // Runtime status is metadata. Skip driver metric files unless the device is active.
-            if (read<std::string>(device / "power/runtime_status") == "active") {
+            if (gpu.runtime == "active") {
                 if (const auto usage = read<double>(device / "gpu_busy_percent"); usage && *usage >= 0 && *usage <= 100)
                     gpu.usage = {Status::Available, *usage};
                 const auto used = read<double>(device / "mem_info_vram_used");
@@ -288,6 +292,33 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             }
             indicators->gpus.push_back(std::move(gpu));
         });
+        visitEntries(root_ / "sys/bus/pci/devices", [&](const fs::path &device) {
+            const auto type = read<std::string>(device / "class");
+            if (!type || !type->starts_with("0x03"))
+                return;
+            const auto address = device.filename().string();
+            const auto existing = std::ranges::find(indicators->gpus, address, &GpuIndicators::address);
+            if (existing == indicators->gpus.end()) {
+                GpuIndicators gpu;
+                gpu.address = address;
+                gpu.vendor = readLine(device / "vendor");
+                gpu.runtime = readLine(device / "power/runtime_status");
+                indicators->gpus.push_back(std::move(gpu));
+            }
+        });
+        for (auto &gpu : indicators->gpus) {
+            if (gpu.vendor == "0x10de") {
+                const auto info = root_ / "proc/driver/nvidia/gpus" / gpu.address / "information";
+                const auto model = readLine(info);
+                if (model.starts_with("Model:")) {
+                    const auto start = model.find_first_not_of(" \t", 6);
+                    if (start != std::string::npos)
+                        gpu.name = model.substr(start);
+                }
+                if (gpu.name.empty())
+                    gpu.name = "NVIDIA GPU";
+            }
+        }
         std::ranges::sort(indicators->gpus, {}, &GpuIndicators::address);
     }
     return readings;

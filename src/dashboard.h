@@ -34,6 +34,7 @@ private:
 
     struct GpuView {
         QWidget *container;
+        QLabel *name;
         Gauge *usage;
         ReadingBar *clock;
         ReadingBar *vram;

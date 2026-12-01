@@ -43,9 +43,9 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
     const auto status = scenario == Scenario::Timeout ? Status::Stale : Status::Available;
     for (unsigned i = 0; i < 8; ++i)
         indicators.cores.emplace_back(i, Reading{status, double((tick * 4 + i * 13) % 95)});
-    indicators.fanMax[0] = 5200;
+    indicators.fanMax[0] = 4200;
     if (scenario != Scenario::Limited)
-        indicators.fanMax[1] = 5200;
+        indicators.fanMax[1] = 4500;
     indicators.gpuTemperature = {status, double(43 + tick % 30)};
     if (status == Status::Available) {
         indicators.ramGiB = Capacity{7.2 + (tick % 8) / 10.0, 16};

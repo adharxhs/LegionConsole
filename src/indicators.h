@@ -19,6 +19,11 @@ struct GpuIndicators {
     Reading usage{Status::Unsupported};
     std::optional<Capacity> vram;
     std::optional<Capacity> clockMHz;
+    std::string name;
+    std::string vendor;
+    std::string runtime;
+    Reading temperature{Status::Missing};
+    Reading watts{Status::Missing};
 };
 
 struct BatteryIndicators {

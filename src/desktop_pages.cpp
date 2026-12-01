@@ -1,7 +1,10 @@
 #include "desktop_pages.h"
 #include "desktop_controls.h"
 
+#include <QFormLayout>
+#include <QFrame>
 #include <QFutureWatcher>
+#include <QMap>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -37,39 +40,45 @@ public:
         confirmed_->setAccessibleName(title);
         layout->addWidget(confirmed_);
         auto *row = new QHBoxLayout;
-        value_ = new QSpinBox;
-        value_->setAccessibleName(tr("%1 level").arg(title));
-        if (audio || device == DesktopControl::ScreenBrightness)
+        if (device == DesktopControl::KeyboardBrightness) {
+            modes_ = new QHBoxLayout;
+            modes_->setSpacing(6);
+            row->addLayout(modes_);
+            row->addStretch();
+        } else {
+            value_ = new QSpinBox;
+            value_->setAccessibleName(tr("%1 level").arg(title));
             value_->setSuffix("%");
-        slider_ = new QSlider(Qt::Horizontal);
-        slider_->setAccessibleName(tr("%1 slider").arg(title));
-        connect(value_, &QSpinBox::valueChanged, slider_, &QSlider::setValue);
-        connect(slider_, &QSlider::valueChanged, value_, &QSpinBox::setValue);
-        apply_ = new QPushButton(tr("Apply"));
-        apply_->setProperty("primaryAction", true);
-        apply_->setAccessibleName(tr("Apply %1 level").arg(title));
-        mute_ = new QPushButton(tr("Mute"));
-        mute_->setAccessibleName(tr("Toggle %1 mute").arg(title));
-        mute_->setVisible(audio);
-        refresh_ = new QPushButton(tr("Refresh"));
-        refresh_->setAccessibleName(tr("Refresh %1").arg(title));
-        row->addWidget(slider_, 1);
-        row->addWidget(value_);
-        row->addWidget(apply_);
-        row->addWidget(mute_);
-        row->addWidget(refresh_);
+            slider_ = new QSlider(Qt::Horizontal);
+            slider_->setAccessibleName(tr("%1 slider").arg(title));
+            connect(value_, &QSpinBox::valueChanged, slider_, &QSlider::setValue);
+            connect(slider_, &QSlider::valueChanged, value_, &QSpinBox::setValue);
+            apply_ = new QPushButton(tr("Apply"));
+            apply_->setProperty("primaryAction", true);
+            apply_->setAccessibleName(tr("Apply %1 level").arg(title));
+            mute_ = new QPushButton(tr("Mute"));
+            mute_->setAccessibleName(tr("Toggle %1 mute").arg(title));
+            mute_->setVisible(audio);
+            refresh_ = new QPushButton(tr("Refresh"));
+            refresh_->setAccessibleName(tr("Refresh %1").arg(title));
+            row->addWidget(slider_, 1);
+            row->addWidget(value_);
+            row->addWidget(apply_);
+            row->addWidget(mute_);
+            row->addWidget(refresh_);
+            connect(refresh_, &QPushButton::clicked, this, [this] { run(DesktopAction::Read); });
+            connect(apply_, &QPushButton::clicked, this, [this] { run(DesktopAction::SetLevel, value_->value()); });
+            connect(mute_, &QPushButton::clicked, this, [this] {
+                if (last_ && last_->muted)
+                    run(DesktopAction::SetMuted, !*last_->muted);
+            });
+        }
         layout->addLayout(row);
         status_ = new QLabel;
         status_->setWordWrap(true);
         layout->addWidget(status_);
         updateControls();
 
-        connect(refresh_, &QPushButton::clicked, this, [this] { run(DesktopAction::Read); });
-        connect(apply_, &QPushButton::clicked, this, [this] { run(DesktopAction::SetLevel, value_->value()); });
-        connect(mute_, &QPushButton::clicked, this, [this] {
-            if (last_ && last_->muted)
-                run(DesktopAction::SetMuted, !*last_->muted);
-        });
         connect(&watcher_, &QFutureWatcherBase::finished, this, [this] {
             finish(watcher_.result());
         });
@@ -90,11 +99,57 @@ protected:
 private:
     void updateControls()
     {
-        value_->setEnabled(last_.has_value() && !busy_);
-        slider_->setEnabled(last_.has_value() && !busy_);
-        apply_->setEnabled(last_.has_value() && !busy_);
-        mute_->setEnabled(last_ && last_->muted.has_value() && !busy_);
-        refresh_->setEnabled(!busy_);
+        const bool ready = last_.has_value() && !busy_;
+        if (modes_) {
+            for (auto it = modeButtons_.cbegin(); it != modeButtons_.cend(); ++it) {
+                it.value()->setEnabled(ready);
+                it.value()->setChecked(last_ && last_->value == it.key());
+            }
+        } else {
+            value_->setEnabled(ready);
+            slider_->setEnabled(ready);
+            apply_->setEnabled(ready);
+            mute_->setEnabled(ready && last_->muted.has_value());
+            refresh_->setEnabled(!busy_);
+        }
+    }
+
+    QString modeName(int level, int maximum) const
+    {
+        if (level == 0)
+            return tr("Off");
+        if (maximum == 1)
+            return tr("On");
+        if (maximum <= 3) {
+            if (level == maximum)
+                return tr("High");
+            return level == 1 ? tr("Low") : tr("Medium");
+        }
+        if (level == maximum)
+            return tr("High");
+        return tr("Level %1").arg(level);
+    }
+
+    void showModes(const DesktopLevel &level)
+    {
+        if (modeMaximum_ == level.maximum)
+            return;
+        modeMaximum_ = level.maximum;
+        qDeleteAll(modeButtons_);
+        modeButtons_.clear();
+        const int steps = std::min(level.maximum, 4);
+        for (int index = 0; index <= steps; ++index) {
+            const int value = qRound(double(index) * level.maximum / steps);
+            auto *button = new QPushButton(modeName(value, level.maximum));
+            button->setProperty("modeControl", true);
+            button->setCheckable(true);
+            button->setAccessibleName(tr("Keyboard backlight: %1").arg(button->text()));
+            modes_->addWidget(button);
+            modeButtons_.insert(value, button);
+            connect(button, &QPushButton::clicked, this, [this, value] {
+                run(DesktopAction::SetLevel, value);
+            });
+        }
     }
 
     void run(DesktopAction action, int value = 0)
@@ -130,7 +185,10 @@ private:
     {
         busy_ = false;
         last_ = result.level;
-        if (last_) {
+        if (last_ && modes_) {
+            showModes(*last_);
+            confirmed_->setText(tr("Current: %1").arg(modeName(last_->value, last_->maximum)));
+        } else if (last_) {
             slider_->setRange(last_->minimum, last_->maximum);
             value_->setRange(last_->minimum, last_->maximum);
             value_->setValue(std::clamp(last_->value, last_->minimum, last_->maximum));
@@ -162,11 +220,14 @@ private:
     QString unavailable_;
     QLabel *confirmed_;
     QLabel *status_;
-    QSpinBox *value_;
-    QSlider *slider_;
-    QPushButton *apply_;
-    QPushButton *mute_;
-    QPushButton *refresh_;
+    QSpinBox *value_ = nullptr;
+    QSlider *slider_ = nullptr;
+    QPushButton *apply_ = nullptr;
+    QPushButton *mute_ = nullptr;
+    QPushButton *refresh_ = nullptr;
+    QHBoxLayout *modes_ = nullptr;
+    QMap<int, QPushButton *> modeButtons_;
+    int modeMaximum_ = 0;
     bool busy_ = false;
     std::optional<DesktopLevel> simulatedLevel_;
     std::optional<DesktopLevel> last_;
@@ -282,11 +343,10 @@ QWidget *makeLightingPage(bool simulated)
 
 GraphicsPage::GraphicsPage(QWidget *parent) : QWidget(parent)
 {
-    auto *layout = pageLayout(this);
-    report_ = new QPlainTextEdit;
-    report_->setReadOnly(true);
-    report_->setAccessibleName(tr("Discovered graphics devices"));
-    layout->addWidget(report_);
+    layout_ = pageLayout(this);
+    empty_ = new QLabel(tr("Waiting for graphics discovery"));
+    layout_->addWidget(empty_);
+    layout_->addStretch();
 }
 
 void GraphicsPage::updateReadings(const legion::Indicators &indicators)
@@ -297,16 +357,61 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
         return capacity ? QStringLiteral("%1 / %2 %3").arg(capacity->used, 0, 'g', 4)
             .arg(capacity->total, 0, 'g', 4).arg(unit) : QObject::tr("Unavailable");
     };
-    QStringList devices;
-    for (const auto &gpu : indicators.gpus) {
-        const auto usage = gpu.usage.status == legion::Status::Available
-            ? QString::number(gpu.usage.value, 'g', 4) + '%'
-            : gpu.usage.status == legion::Status::Unsupported ? tr("Unsupported")
-            : gpu.usage.status == legion::Status::Stale ? tr("Stale") : tr("Unavailable");
-        devices.append(tr("%1\nUsage: %2\nClock: %3\nVRAM: %4")
-            .arg(QString::fromStdString(gpu.address), usage, amount(gpu.clockMHz, "MHz"), amount(gpu.vram, "GiB")));
+    const auto measured = [](legion::Reading reading, const QString &unit) {
+        using enum legion::Status;
+        if (reading.status == Available)
+            return QString::number(reading.value, 'g', 4) + unit;
+        if (reading.status == Stale)
+            return QObject::tr("Stale");
+        return reading.status == Unsupported ? QObject::tr("Unsupported") : QObject::tr("Unavailable");
+    };
+    empty_->setVisible(indicators.gpus.empty());
+    empty_->setText(tr("No graphics devices discovered"));
+    while (cards_.size() > indicators.gpus.size()) {
+        delete cards_.back().widget;
+        cards_.pop_back();
     }
-    const auto display = devices.isEmpty() ? tr("No graphics devices discovered") : devices.join("\n\n");
-    if (report_->toPlainText() != display)
-        report_->setPlainText(display);
+    for (std::size_t i = 0; i < indicators.gpus.size(); ++i) {
+        const auto &gpu = indicators.gpus[i];
+        if (i == cards_.size()) {
+            auto *frame = new QFrame;
+            frame->setObjectName("panel");
+            auto *cardLayout = new QVBoxLayout(frame);
+            cardLayout->setContentsMargins(16, 14, 16, 14);
+            auto *title = new QLabel;
+            title->setObjectName("panelTitle");
+            title->setTextFormat(Qt::PlainText);
+            title->setWordWrap(true);
+            cardLayout->addWidget(title);
+
+            auto *form = new QFormLayout;
+            form->setVerticalSpacing(7);
+            const std::array labels{tr("PCI address"), tr("Runtime state"), tr("GPU usage"),
+                                    tr("Graphics clock"), tr("VRAM"), tr("Temperature"), tr("Power")};
+            Card card{frame, title, {}};
+            for (std::size_t n = 0; n < labels.size(); ++n) {
+                card.values[n] = new QLabel;
+                card.values[n]->setTextFormat(Qt::PlainText);
+                card.values[n]->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                card.values[n]->setAccessibleName(labels[n]);
+                form->addRow(labels[n], card.values[n]);
+            }
+            cardLayout->addLayout(form);
+            layout_->insertWidget(layout_->count() - 1, frame);
+            cards_.push_back(card);
+        }
+
+        auto &card = cards_[i];
+        const auto address = QString::fromStdString(gpu.address);
+        card.title->setText(gpu.name.empty() ? address : QString::fromStdString(gpu.name));
+        const std::array values{
+            address,
+            gpu.runtime.empty() ? tr("Unavailable") : QString::fromStdString(gpu.runtime),
+            measured(gpu.usage, "%"), amount(gpu.clockMHz, "MHz"), amount(gpu.vram, "GiB"),
+            measured(gpu.temperature, tr(" °C")), measured(gpu.watts, tr(" W"))
+        };
+        for (std::size_t n = 0; n < values.size(); ++n)
+            if (card.values[n]->text() != values[n])
+                card.values[n]->setText(values[n]);
+    }
 }

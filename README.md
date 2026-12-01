@@ -1,14 +1,14 @@
 # Legion Console
 
-Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. The dashboard also shows the active Linux power profile and battery conservation status when available. The overview adds live logical CPU, RAM, fan, and GPU meters, plus clock, swap, and VRAM bars. GPU meters use the detected DRM device and display readings only when its driver exposes them and reports the device active. NVIDIA driver-specific utilization, clock, and VRAM collection is pending.
+Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. The dashboard also shows the active Linux power profile and battery conservation status when available. The overview adds live logical CPU, RAM, fan, and GPU meters, plus clock, swap, and VRAM bars. GPU meters use the detected DRM device and display readings only when its driver exposes them and reports the device active. For already-active NVIDIA devices, `nvidia-smi` supplies the device name, usage, graphics clock, VRAM, temperature, and power. The probe is skipped when an NVIDIA GPU is suspended or its runtime state cannot be verified.
 
 The Battery tab shows external power, charging state, power draw, temperature, battery health, energy, and cycle count when the hardware reports them. History and CSV export include charge, power, and temperature, with selectable ranges from 15 minutes to 24 hours.
 
 The Power page lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
 
-The Fans page loads the active curve in the background at launch and displays raw PWM with the driver-reported temperature thresholds.
+The Fans page loads the active curve in the background. It plots RPM when the driver encoding or firmware calibration is known and shows the selected point’s rise and fall thresholds. The overview can use the active curve ceiling when the driver only exposes a conversion reference.
 
-The left sidebar includes Graphics, Display, Audio, Lighting, and Network. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting sets keyboard brightness when UPower exposes it. Network reads connection status and controls the Wi-Fi radio through NetworkManager. These integrations are optional and the simulator keeps changes in memory.
+The left sidebar includes Graphics, Display, Audio, Lighting, and Network. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting presents keyboard backlight modes when UPower exposes them. Network reads connection status and controls the Wi-Fi radio through NetworkManager. These integrations are optional and the simulator keeps changes in memory.
 
 ## Build and run
 

@@ -8,6 +8,7 @@
 #include "history.h"
 #include "fan_page.h"
 #include "linux_telemetry.h"
+#include "nvidia_telemetry.h"
 #include "performance_page.h"
 #include "telemetry.h"
 
@@ -307,16 +308,21 @@ int main(int argc, char **argv)
             : conservationMessage(power.capability == "available" ? QString() : power.capability));
     };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
-        const auto sample = watcher.result();
+        auto sample = watcher.result();
         history->record(sample.telemetry);
         if (sample.power && sample.powerRevision == powerRevision) {
             power = *sample.power;
+            fans->updateProfile(power.profile);
             dashboard->updatePower(power.profile, conservationText(power.conservation));
             if (power.capability != "available")
                 dashboard->showConservationResult(conservationMessage(power.capability));
             updateAction();
         }
         polling = false;
+        const auto &curveCeilings = fans->curveCeilings();
+        for (std::size_t fan = 0; fan < curveCeilings.size(); ++fan)
+            if (!sample.indicators.fanMax[fan] && curveCeilings[fan])
+                sample.indicators.fanMax[fan] = *curveCeilings[fan];
         dashboard->updateReadings(sample.telemetry, sample.indicators);
         batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
         performance->updateReadings(sample.indicators);
@@ -337,6 +343,7 @@ int main(int argc, char **argv)
                     sample.indicators = legion::simulateIndicators(currentTick, scenario);
                 } else {
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
+                    legion::sampleActiveNvidia(sample.indicators);
                 }
                 if (readPower || currentTick % 10 == 0)
                     sample.power = readPowerStatus(simulated, scenario, simulatedMode);

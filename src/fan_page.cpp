@@ -1,23 +1,33 @@
 #include "fan_page.h"
 
-#include <QHeaderView>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QLabel>
 #include <QPainter>
-#include <QTableWidget>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+#include <algorithm>
+#include <utility>
 
 class FanPreview final : public QWidget {
 public:
     explicit FanPreview(QWidget *parent = nullptr) : QWidget(parent)
     {
-        setMinimumHeight(190);
-        setAccessibleName(tr("Fan PWM by upper CPU temperature"));
+        setMinimumHeight(220);
+        setAccessibleName(tr("Active fan curve by upper CPU temperature"));
     }
 
-    void setPoints(std::vector<legion::FanCurvePoint> points)
+    void setPoints(std::vector<legion::FanCurvePoint> points, int rpmCeiling)
     {
         points_ = std::move(points);
+        rpmCeiling_ = rpmCeiling;
+        update();
+    }
+
+    void setSelectedPoint(int index)
+    {
+        selected_ = index;
         update();
     }
 
@@ -26,30 +36,48 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const auto area = QRectF(rect()).adjusted(38, 16, -22, -26);
-        painter.setPen(palette().color(QPalette::Mid));
-        painter.drawRect(area);
-        painter.setPen(palette().color(QPalette::Text));
-        painter.drawText(QPointF(0, area.top() + 5), "255");
-        painter.drawText(QPointF(0, area.bottom()), "0");
-        painter.drawText(QPointF(area.left(), area.bottom() + 18), "0 °C");
-        painter.drawText(QRectF(0, area.bottom(), width(), 22), Qt::AlignRight, "127 °C");
-        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
-        const std::array colors{QColor(dark ? "#e4ae5c" : "#835507"),
-                                QColor(dark ? "#a4bcec" : "#3c5790")};
+        const auto area = QRectF(rect()).adjusted(68, 14, -24, -27);
+        int low = 127;
+        int high = 0;
+        for (const auto &point : points_) {
+            if (point.upper[0]) {
+                low = std::min(low, *point.upper[0]);
+                high = std::max(high, *point.upper[0]);
+            }
+        }
+        low = std::max(0, low - 5);
+        high = std::max(high + 5, low + 1);
+        const auto &palette = window()->palette();
+        const double topSpeed = rpmCeiling_ > 0 ? rpmCeiling_ : 100;
+        for (int tick = 0; tick <= 4; ++tick) {
+            const auto y = area.bottom() - area.height() * tick / 4;
+            painter.setPen(palette.color(QPalette::Mid));
+            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            painter.setPen(palette.color(QPalette::Text));
+            painter.drawText(QPointF(0, y + 4), QStringLiteral("%1%2")
+                .arg(qRound(topSpeed * tick / 4)).arg(rpmCeiling_ > 0 ? tr(" RPM") : "%"));
+        }
+        painter.drawText(QPointF(area.left(), area.bottom() + 19), tr("%1 °C").arg(low));
+        painter.drawText(QRectF(0, area.bottom(), width(), 25), Qt::AlignRight | Qt::AlignVCenter, tr("%1 °C").arg(high));
+        const bool dark = palette.color(QPalette::Window).lightness() < 128;
+        const std::array colors{QColor(dark ? "#e4ae5c" : "#835507"), QColor(dark ? "#a4bcec" : "#3c5790")};
         for (std::size_t fan = 0; fan < colors.size(); ++fan) {
-            painter.setPen(QPen(QColor(colors[fan]), 2));
+            painter.setPen(QPen(colors[fan], 2));
             std::optional<QPointF> prior;
-            for (const auto &point : points_) {
-                if (!point.pwm[fan] || !point.upper[0]) {
+            for (std::size_t i = 0; i < points_.size(); ++i) {
+                const auto &point = points_[i];
+                const auto value = rpmCeiling_ > 0 ? point.rpm[fan] : point.pwm[fan];
+                if (!value || !point.upper[0]) {
                     prior.reset();
                     continue;
                 }
-                const QPointF current(area.left() + area.width() * *point.upper[0] / 127,
-                                      area.bottom() - area.height() * *point.pwm[fan] / 255);
+                const double scaled = rpmCeiling_ > 0 ? *value / topSpeed : *value / 255.0;
+                const QPointF current(area.left() + area.width() * (*point.upper[0] - low) / (high - low),
+                                      area.bottom() - area.height() * scaled);
                 if (prior)
                     painter.drawLine(*prior, current);
-                painter.drawEllipse(current, 2, 2);
+                const int radius = int(i) == selected_ ? 5 : 2;
+                painter.drawEllipse(current, radius, radius);
                 prior = current;
             }
         }
@@ -57,6 +85,8 @@ protected:
 
 private:
     std::vector<legion::FanCurvePoint> points_;
+    int rpmCeiling_ = 0;
+    int selected_ = 0;
 };
 
 FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(simulated)
@@ -72,19 +102,33 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     layout->addWidget(status_);
 
     preview_ = new FanPreview;
-    layout->addWidget(preview_);
-    table_ = new QTableWidget(0, 8);
-    table_->setHorizontalHeaderLabels({tr("Fan 1 PWM"), tr("Fan 2 PWM"), tr("CPU upper °C"),
-        tr("CPU lower °C"), tr("GPU upper °C"), tr("GPU lower °C"), tr("IC upper °C"), tr("IC lower °C")});
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table_->setAlternatingRowColors(true);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table_->setAccessibleName(tr("Active fan curve points"));
-    layout->addWidget(table_, 1);
+    layout->addWidget(preview_, 1);
     preview_->hide();
-    table_->hide();
 
+    auto *pointDetails = new QWidget;
+    auto *form = new QFormLayout(pointDetails);
+    form->setContentsMargins(0, 8, 0, 0);
+    form->setVerticalSpacing(9);
+    points_ = new QComboBox;
+    points_->setAccessibleName(tr("Curve point"));
+    form->addRow(tr("Curve point"), points_);
+    const std::array labels{tr("Fan 1 target"), tr("Fan 2 target"), tr("CPU thresholds"),
+                            tr("GPU thresholds"), tr("Controller thresholds")};
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        details_[i] = new QLabel;
+        details_[i]->setAccessibleName(labels[i]);
+        form->addRow(labels[i], details_[i]);
+    }
+    layout->addWidget(pointDetails);
+    pointDetails->hide();
+
+    connect(points_, &QComboBox::currentIndexChanged, this, &FanPage::showPoint);
     connect(&watcher_, &QFutureWatcherBase::finished, this, [this] {
+        if (reload_) {
+            reload_ = false;
+            loadCurve();
+            return;
+        }
         showCurve(watcher_.result());
     });
     loadCurve();
@@ -95,8 +139,28 @@ FanPage::~FanPage()
     watcher_.waitForFinished();
 }
 
+const std::array<std::optional<int>, 2> &FanPage::curveCeilings() const
+{
+    return ceilings_;
+}
+
+void FanPage::updateProfile(const QString &profile)
+{
+    const auto old = std::exchange(profile_, profile);
+    if (simulated_ || old.isEmpty() || old == profile || profile == tr("Unavailable"))
+        return;
+    ceilings_ = {};
+    if (watcher_.isRunning())
+        reload_ = true;
+    else
+        loadCurve();
+}
+
 void FanPage::loadCurve()
 {
+    status_->setText(tr("Reading fan curve…"));
+    preview_->hide();
+    points_->parentWidget()->hide();
     const bool simulated = simulated_;
     watcher_.setFuture(QtConcurrent::run([simulated] {
         if (!simulated)
@@ -105,7 +169,7 @@ void FanPage::loadCurve()
         std::vector<legion::FanCurvePoint> points;
         for (int i = 0; i < 7; ++i) {
             const int temp = 35 + i * 10;
-            points.push_back({{i * 40, i * 37}, {temp, temp - 3, {}}, {temp - 4, temp - 7, {}}});
+            points.push_back({{i * 17, i * 19}, {temp, temp - 3, {}}, {temp - 4, temp - 7, {}}, {i * 700, i * 750}});
         }
         return points;
     }));
@@ -113,20 +177,40 @@ void FanPage::loadCurve()
 
 void FanPage::showCurve(const std::vector<legion::FanCurvePoint> &points)
 {
+    curve_ = points;
+    ceilings_ = legion::fanCurveCeilings(points);
+    const int top = std::max(ceilings_[0].value_or(0), ceilings_[1].value_or(0));
+    const auto scale = top > 0 ? tr("Active curve ceiling: %1 RPM").arg(top)
+                               : tr("PWM duty · RPM calibration unavailable");
+    const auto source = simulated_ ? tr("Simulated curve") : tr("Active hardware curve");
     status_->setText(points.empty() ? tr("The driver did not report a complete active fan curve.")
-        : simulated_ ? tr("Simulated curve · Fan 1 amber · Fan 2 blue")
-                     : tr("Active curve · Read only · Fan 1 amber · Fan 2 blue"));
-    preview_->setPoints(points);
+                                    : tr("%1 · %2 · Fan 1 amber · Fan 2 blue").arg(source, scale));
+    preview_->setPoints(points, top);
     preview_->setVisible(!points.empty());
-    table_->setVisible(!points.empty());
-    table_->setRowCount(int(points.size()));
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        const auto &point = points[i];
-        const std::array values{point.pwm[0], point.pwm[1], point.upper[0], point.lower[0],
-            point.upper[1], point.lower[1], point.upper[2], point.lower[2]};
-        for (std::size_t column = 0; column < values.size(); ++column) {
-            table_->setItem(int(i), int(column), new QTableWidgetItem(
-                values[column] ? QString::number(*values[column]) : QStringLiteral("—")));
-        }
+    points_->parentWidget()->setVisible(!points.empty());
+    const QSignalBlocker block(points_);
+    points_->clear();
+    for (std::size_t i = 0; i < points.size(); ++i)
+        points_->addItem(tr("Point %1").arg(i + 1));
+    showPoint(points.empty() ? -1 : 0);
+}
+
+void FanPage::showPoint(int index)
+{
+    if (index < 0 || std::size_t(index) >= curve_.size())
+        return;
+    const auto &point = curve_[index];
+    preview_->setSelectedPoint(index);
+    for (std::size_t fan = 0; fan < point.pwm.size(); ++fan) {
+        details_[fan]->setText(point.rpm[fan] ? tr("%1 RPM").arg(*point.rpm[fan])
+            : point.pwm[fan] ? tr("%1% duty").arg(qRound(*point.pwm[fan] * 100.0 / 255))
+                             : tr("Unavailable"));
+    }
+    for (std::size_t sensor = 0; sensor < point.upper.size(); ++sensor) {
+        const auto temperature = [&](std::optional<int> value) {
+            return value ? tr("%1 °C").arg(*value) : tr("Unavailable");
+        };
+        details_[sensor + 2]->setText(tr("Rise %1 · Fall %2")
+            .arg(temperature(point.upper[sensor]), temperature(point.lower[sensor])));
     }
 }

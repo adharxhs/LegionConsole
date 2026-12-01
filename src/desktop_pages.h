@@ -4,7 +4,8 @@
 
 #include <QWidget>
 
-class QPlainTextEdit;
+class QLabel;
+class QVBoxLayout;
 
 class GraphicsPage final : public QWidget {
 public:
@@ -12,7 +13,15 @@ public:
     void updateReadings(const legion::Indicators &indicators);
 
 private:
-    QPlainTextEdit *report_;
+    struct Card {
+        QWidget *widget;
+        QLabel *title;
+        std::array<QLabel *, 7> values;
+    };
+
+    QVBoxLayout *layout_;
+    QLabel *empty_;
+    std::vector<Card> cards_;
 };
 
 QWidget *makeAudioPage(bool simulated);

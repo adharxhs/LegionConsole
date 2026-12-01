@@ -1,4 +1,5 @@
 #include "desktop_controls.h"
+#include "nvidia_telemetry.h"
 
 #include <QtTest>
 
@@ -6,6 +7,23 @@ class DesktopControlsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void attachesSampleToMatchingPciDevice()
+    {
+        using namespace legion;
+        GpuIndicators gpu;
+        gpu.address = "0000:01:00.0";
+        QVERIFY(!parseNvidiaSample("00000000:02:00.0, Wrong GPU, 15, 100, 6144, 200, 2450, 41.5, 5", gpu));
+        QCOMPARE(gpu.usage.status, Status::Unsupported);
+        QVERIFY(parseNvidiaSample("00000000:01:00.0, RTX 4050, 0, 512, 6144, 210, 2500, 41.5, [N/A]", gpu));
+        QCOMPARE(gpu.name, "RTX 4050");
+        QCOMPARE(gpu.usage.status, Status::Available);
+        QCOMPARE(gpu.usage.value, 0);
+        QVERIFY(gpu.vram);
+        QCOMPARE(gpu.vram->used, .5);
+        QCOMPARE(gpu.temperature.value, 41.5);
+        QCOMPARE(gpu.watts.status, Status::Missing);
+    }
+
     void parsesVolumeWithoutConfusingMuteOrZero()
     {
         using legion::parseWirePlumberVolume;

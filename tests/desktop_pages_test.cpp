@@ -7,7 +7,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
-#include <QTableWidget>
+#include <QComboBox>
 #include <QtTest>
 
 class DesktopPagesTest : public QObject {
@@ -17,9 +17,11 @@ private slots:
     void loadsFanCurveBeforeOpeningPage()
     {
         FanPage page(true);
-        auto *table = page.findChild<QTableWidget *>();
-        QVERIFY(table);
-        QTRY_COMPARE(table->rowCount(), 7);
+        auto *points = page.findChild<QComboBox *>();
+        QVERIFY(points);
+        QTRY_COMPARE(points->count(), 7);
+        QCOMPARE(page.curveCeilings()[0], std::optional(4200));
+        QCOMPARE(page.curveCeilings()[1], std::optional(4500));
         QVERIFY(page.findChildren<QPushButton *>().isEmpty());
     }
 
@@ -64,16 +66,16 @@ private slots:
 
         navigation->setCurrentRow(2);
         QVERIFY(lighting->isVisible());
-        auto *brightness = lighting->findChild<QSpinBox *>();
-        QVERIFY(brightness && brightness->isEnabled());
-        QCOMPARE(brightness->maximum(), 2);
-        brightness->setValue(2);
-        auto *apply = control(lighting, "Apply Keyboard backlight level");
-        QVERIFY(apply && apply->isEnabled());
-        apply->click();
+        QVERIFY(!lighting->findChild<QSpinBox *>());
+        auto *high = control(lighting, "Keyboard backlight: High");
+        auto *low = control(lighting, "Keyboard backlight: Low");
+        auto *off = control(lighting, "Keyboard backlight: Off");
+        QVERIFY(high && low && off && low->isChecked() && !high->isChecked());
+        high->click();
+        QVERIFY(high->isChecked() && !low->isChecked());
         navigation->setCurrentRow(0);
         navigation->setCurrentRow(2);
-        QCOMPARE(brightness->value(), 2);
+        QVERIFY(high->isChecked());
 
         navigation->setCurrentRow(3);
         QVERIFY(network->isVisible());
