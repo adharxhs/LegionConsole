@@ -72,8 +72,6 @@ PerformancePage::PerformancePage(QWidget *parent) : QWidget(parent)
 
 void PerformancePage::updateReadings(const legion::Indicators &indicators)
 {
-    if (!isVisible())
-        return;
     boost_->setText(tr("CPU boost: %1").arg(!indicators.cpuBoost ? tr("Unavailable")
                                           : *indicators.cpuBoost ? tr("Enabled") : tr("Disabled")));
 

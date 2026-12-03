@@ -67,5 +67,6 @@ struct Indicators {
 };
 
 Indicators simulateIndicators(unsigned tick, Scenario scenario);
+void samplePrimaryGpu(Snapshot &snapshot, const Indicators &indicators);
 
 }

@@ -26,4 +26,3 @@ private:
 
 QWidget *makeAudioPage(bool simulated);
 QWidget *makeDisplayPage(bool simulated);
-QWidget *makeLightingPage(bool simulated);

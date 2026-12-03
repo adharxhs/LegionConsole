@@ -258,7 +258,8 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     auto *header = new QHBoxLayout;
     header->addWidget(label(tr("System Overview"), "heading"));
     header->addStretch();
-    header->addWidget(label(source, "telemetrySource"));
+    if (!source.isEmpty())
+        header->addWidget(label(source, "telemetrySource"));
     layout->addLayout(header);
 
     panelsLayout_ = new QHBoxLayout;
@@ -530,12 +531,6 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QMainWindow, QScrollArea > QWidget > QWidget { background: @window; }
         QFrame#consoleSidebar, QListWidget#consoleNavigation { background: @base; }
         QFrame#consoleSidebar { border-right: 1px solid @mid; }
-        QLabel#consoleMark {
-            background: @accent;
-            color: @highlightedText;
-            border-radius: 8px;
-            font-weight: 700;
-        }
         QLabel#consoleBrand { font-size: 12pt; font-weight: 700; }
         QFrame#consoleDevice { background: @alternate; border: 1px solid @mid; border-radius: 9px; }
         QLabel#deviceName { font-weight: 600; }

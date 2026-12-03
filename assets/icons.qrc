@@ -1,0 +1,15 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="app.svg">../packaging/io.github.adharxhs.LegionConsole.svg</file>
+    <file alias="overview.svg">tabs/overview.svg</file>
+    <file alias="power.svg">tabs/power.svg</file>
+    <file alias="fans.svg">tabs/fans.svg</file>
+    <file alias="graphics.svg">tabs/graphics.svg</file>
+    <file alias="display.svg">tabs/display.svg</file>
+    <file alias="audio.svg">tabs/audio.svg</file>
+    <file alias="network.svg">tabs/network.svg</file>
+    <file alias="history.svg">tabs/history.svg</file>
+    <file alias="diagnostics.svg">tabs/diagnostics.svg</file>
+    <file alias="settings.svg">tabs/settings.svg</file>
+  </qresource>
+</RCC>

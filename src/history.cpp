@@ -2,6 +2,7 @@
 
 #include <QComboBox>
 #include <QDateTime>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QLabel>
@@ -15,25 +16,49 @@
 #include <QTimeZone>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
 
-constexpr auto historyQuery =
-    "SELECT time, value FROM samples WHERE metric = ? AND time BETWEEN ? AND ? ORDER BY time";
-constexpr qint64 hour = 3600000;
+constexpr qint64 minute = 60000;
+constexpr qint64 hour = 60 * minute;
 constexpr qint64 day = 24 * hour;
-const std::array<const char *, legion::MetricCount> units{"%", "%", "%", "°C", "RPM", "%", "RPM", "RPM", "W", "°C"};
+const std::array<const char *, legion::MetricCount> units{
+    "%", "%", "%", "°C", "RPM", "%", "RPM", "RPM", "W", "°C", "%", "°C"
+};
 const std::array<const char *, legion::MetricCount> columns{
     "cpu_usage", "igpu_usage", "dgpu_usage", "cpu_temperature", "fan_speed", "battery_charge",
-    "fan_2_speed", "fan_3_speed", "battery_power", "battery_temperature"
+    "fan_2_speed", "fan_3_speed", "battery_power", "battery_temperature", "primary_gpu_usage", "gpu_temperature"
 };
 
-class Chart : public QWidget {
+enum Scale { Usage, Temperature, Speed };
+
+struct Series {
+    legion::Metric metric;
+    const char *label;
+    Scale scale;
+    Qt::PenStyle style;
+    const char *darkColor;
+    const char *lightColor;
+};
+
+constexpr std::array series{
+    Series{legion::CpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "CPU usage"), Usage, Qt::SolidLine, "#60a5fa", "#1d56ad"},
+    Series{legion::CpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "CPU temperature"), Temperature, Qt::DashLine, "#fbbf61", "#9a470a"},
+    Series{legion::PrimaryGpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "GPU usage"), Usage, Qt::DotLine, "#32d9b9", "#086e61"},
+    Series{legion::GpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "GPU temperature"), Temperature, Qt::DashDotLine, "#ff82a7", "#a61d53"},
+    Series{legion::FanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 1"), Speed, Qt::DashDotDotLine, "#c1a4fd", "#6733b1"},
+    Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed, Qt::CustomDashLine, "#a7d96b", "#426c15"},
+};
+
+class Chart final : public QWidget {
 public:
-    Chart(QSqlDatabase &database, QComboBox &metric, QComboBox &range, QWidget *parent)
-        : QWidget(parent), database_(database), metric_(metric), range_(range)
+    Chart(QSqlDatabase &database, QComboBox &range, QWidget *parent)
+        : QWidget(parent), database_(database), range_(range)
     {
-        setMinimumHeight(160);
-        setAccessibleName(tr("Telemetry history chart"));
+        setMinimumHeight(255);
+        setAccessibleName(tr("Combined history of CPU and GPU usage and temperature, and both fan speeds"));
     }
 
 protected:
@@ -41,76 +66,125 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const auto area = QRectF(rect()).adjusted(10, 24, -10, -24);
-        const auto metric = metric_.currentData().toInt();
+        const auto foreground = palette().color(QPalette::Text);
+        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
+        const auto linePen = [dark](const Series &item) {
+            QPen pen(QColor(dark ? item.darkColor : item.lightColor), 2, item.style, Qt::FlatCap);
+            if (item.style == Qt::CustomDashLine)
+                pen.setDashPattern({7, 2, 2, 2});
+            return pen;
+        };
+
+        const int legendColumns = width() >= 570 ? 3 : 2;
+        const int legendWidth = width() / legendColumns;
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            const auto &item = series[i];
+            const int x = int(i % legendColumns) * legendWidth + 8;
+            const int y = int(i / legendColumns) * 21 + 14;
+            painter.setPen(linePen(item));
+            painter.drawLine(x, y, x + 32, y);
+            painter.setPen(foreground);
+            painter.drawText(QRect(x + 39, y - 10, legendWidth - 40, 20), Qt::AlignVCenter,
+                             QCoreApplication::translate("HistoryPage", item.label));
+        }
+
+        const int legendHeight = int(series.size()) / legendColumns * 21;
+        const auto area = QRectF(rect()).adjusted(105, legendHeight + 14, -68, -30);
+        if (area.width() <= 0 || area.height() <= 0)
+            return;
         const auto end = QDateTime::currentDateTime();
         const auto duration = range_.currentData().toLongLong();
         const auto start = end.addMSecs(-duration);
+        const auto startMs = start.toMSecsSinceEpoch();
+        QStringList metricIds;
+        for (const auto &item : series)
+            metricIds.append(QString::number(item.metric));
+
         QSqlQuery query(database_);
-        query.prepare(historyQuery);
-        query.addBindValue(metric);
-        query.addBindValue(start.toMSecsSinceEpoch());
+        query.prepare(QStringLiteral("SELECT time, metric, value FROM samples "
+                                     "WHERE time BETWEEN ? AND ? AND metric IN (%1) ORDER BY time")
+                          .arg(metricIds.join(',')));
+        query.addBindValue(startMs);
         query.addBindValue(end.toMSecsSinceEpoch());
         if (!query.exec()) {
-            painter.drawText(rect(), Qt::AlignCenter, tr("Could not read telemetry history"));
+            painter.drawText(area, Qt::AlignCenter, tr("Could not read telemetry history"));
             return;
         }
 
-        QList<QPointF> points;
-        double high = QString::fromUtf8(units[metric]) == "%" ? 100 : 1;
+        std::array<QList<QPointF>, series.size()> points;
+        std::array<double, 3> low{0, 0, 0};
+        std::array<double, 3> high{100, 100, 1000};
         bool hasReadings = false;
         while (query.next()) {
-            const auto value = query.value(1);
-            const auto x = (query.value(0).toLongLong() - start.toMSecsSinceEpoch()) / double(duration);
-            points.append({x, value.isNull() ? qQNaN() : value.toDouble()});
-            if (!value.isNull()) {
+            const auto metric = query.value(1).toUInt();
+            const auto found = std::ranges::find_if(series, [metric](const auto &item) { return item.metric == metric; });
+            if (found == series.end())
+                continue;
+            const auto x = (query.value(0).toLongLong() - startMs) / double(duration);
+            const auto value = query.value(2);
+            const double y = value.isNull() ? qQNaN() : value.toDouble();
+            points[found - series.begin()].append({x, y});
+            if (std::isfinite(y)) {
                 hasReadings = true;
-                high = qMax(high, value.toDouble());
+                low[found->scale] = std::min(low[found->scale], y);
+                high[found->scale] = std::max(high[found->scale], y);
             }
         }
+        low[Temperature] = std::floor(low[Temperature] / 20) * 20;
+        high[Temperature] = std::ceil(high[Temperature] / 20) * 20;
+        high[Speed] = std::ceil(high[Speed] / 500) * 500;
 
-        const auto foreground = palette().color(QPalette::Text);
-        painter.setPen(foreground);
+        for (int tick = 0; tick <= 4; ++tick) {
+            const double fraction = tick / 4.0;
+            const double y = area.bottom() - area.height() * fraction;
+            const auto tickValue = [&](Scale scale) { return qRound(low[scale] + (high[scale] - low[scale]) * fraction); };
+            painter.setPen(palette().color(QPalette::Mid));
+            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            painter.setPen(foreground);
+            painter.drawText(QRectF(0, y - 9, area.left() - 8, 18), Qt::AlignRight | Qt::AlignVCenter,
+                             tr("%1% · %2 °C").arg(tickValue(Usage)).arg(tickValue(Temperature)));
+            painter.drawText(QRectF(area.right() + 8, y - 9, 60, 18), Qt::AlignVCenter,
+                             tr("%1 RPM").arg(tickValue(Speed)));
+        }
+        painter.drawText(QPointF(area.left(), area.bottom() + 22),
+                         start.toString(duration == day ? QStringLiteral("ddd HH:mm") : QStringLiteral("HH:mm:ss")));
+        painter.drawText(QRectF(area.left(), area.bottom() + 8, area.width(), 20),
+                         Qt::AlignRight | Qt::AlignVCenter, tr("Now"));
         if (!hasReadings) {
-            painter.drawText(rect(), Qt::AlignCenter, tr("No readings in this time range"));
+            painter.drawText(area, Qt::AlignCenter, tr("No readings in this time range"));
             return;
         }
-        double low = 0;
-        for (const auto &point : points) {
-            if (qIsFinite(point.y()))
-                low = qMin(low, point.y());
-        }
-        painter.drawText(QPointF(area.left(), area.top() - 6),
-                         QStringLiteral("%1 %2").arg(high).arg(QString::fromUtf8(units[metric])));
-        painter.drawText(QPointF(area.left(), area.bottom() + 16), start.toString(duration == day ? QStringLiteral("ddd HH:mm") : QStringLiteral("HH:mm")));
-        painter.drawText(QRectF(area.left(), area.bottom(), area.width(), 20),
-                         Qt::AlignRight | Qt::AlignVCenter, tr("Now"));
-        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
-        QPainterPath line;
-        bool connected = false;
-        double previousX = 0;
-        for (const auto &point : points) {
-            if (!qIsFinite(point.y())) {
-                connected = false;
-                continue;
+
+        painter.setClipRect(area.adjusted(-2, -2, 2, 2));
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            const auto &item = series[i];
+            const auto scale = item.scale;
+            painter.setPen(linePen(item));
+            QPainterPath line;
+            bool connected = false;
+            double previousX = 0;
+            for (const auto &point : points[i]) {
+                if (!std::isfinite(point.y())) {
+                    connected = false;
+                    continue;
+                }
+                const QPointF position(area.left() + point.x() * area.width(),
+                                       area.bottom() - (point.y() - low[scale]) / (high[scale] - low[scale]) * area.height());
+                if (connected && (point.x() - previousX) * duration <= 20000) {
+                    line.lineTo(position);
+                } else {
+                    line.moveTo(position);
+                    painter.drawEllipse(position, 1.5, 1.5);
+                }
+                previousX = point.x();
+                connected = true;
             }
-            const QPointF position(area.left() + point.x() * area.width(),
-                                   area.bottom() - (point.y() - low) / (high - low) * area.height());
-            if (connected && (point.x() - previousX) * duration <= 20000) {
-                line.lineTo(position);
-            } else {
-                line.moveTo(position);
-                painter.drawPoint(position);
-            }
-            previousX = point.x();
-            connected = true;
+            painter.drawPath(line);
         }
-        painter.drawPath(line);
     }
 
 private:
     QSqlDatabase &database_;
-    QComboBox &metric_;
     QComboBox &range_;
 };
 
@@ -127,29 +201,20 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 20, 24, 24);
-    metric_ = new QComboBox(this);
-    metric_->setAccessibleName(tr("History metric"));
-    metric_->addItem(tr("CPU usage"), int(legion::CpuUsage));
-    metric_->addItem(tr("CPU temperature"), int(legion::CpuTemperature));
-    metric_->addItem(tr("Fan 1 speed"), int(legion::FanSpeed));
-    metric_->addItem(tr("Battery charge"), int(legion::Battery));
-    metric_->addItem(tr("Battery power"), int(legion::BatteryPower));
-    metric_->addItem(tr("Battery temperature"), int(legion::BatteryTemperature));
-    metric_->addItem(tr("Fan 2 speed"), int(legion::SecondFanSpeed));
     range_ = new QComboBox(this);
     range_->setAccessibleName(tr("History time range"));
+    range_->addItem(tr("Last minute"), minute);
     range_->addItem(tr("Last 15 minutes"), hour / 4);
     range_->addItem(tr("Last hour"), hour);
     range_->addItem(tr("Last 6 hours"), 6 * hour);
     range_->addItem(tr("Last 24 hours"), day);
-    range_->setCurrentIndex(1);
     auto *filters = new QHBoxLayout;
-    filters->addWidget(metric_, 1);
+    filters->addStretch();
     filters->addWidget(range_);
     layout->addLayout(filters);
-    chart_ = new Chart(database_, *metric_, *range_, this);
+    chart_ = new Chart(database_, *range_, this);
     layout->addWidget(chart_, 1);
-    status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Live telemetry is retained for 24 hours"), this);
+    status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Samples are retained for 24 hours"), this);
     layout->addWidget(status_);
     export_ = new QPushButton(tr("Export selected range as CSV"), this);
     export_->setProperty("primaryAction", true);
@@ -163,14 +228,12 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
             && schema.exec("CREATE INDEX IF NOT EXISTS samples_time ON samples (time)");
     }
     chart_->setVisible(ready);
-    metric_->setEnabled(ready);
     range_->setEnabled(ready);
     export_->setEnabled(ready);
     if (!ready) {
         database_.close();
         status_->setText(tr("Telemetry history could not be opened"));
     }
-    connect(metric_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
     connect(range_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
     connect(export_, &QPushButton::clicked, this, &HistoryPage::exportCsv);
 }
@@ -184,19 +247,6 @@ HistoryPage::~HistoryPage()
 
 void HistoryPage::record(const legion::Snapshot &snapshot)
 {
-    const auto updateOptionalMetric = [&](legion::Metric metric, const QString &name) {
-        const auto index = metric_->findData(int(metric));
-        const bool supported = snapshot[metric].status != legion::Status::Unsupported;
-        if (supported && index < 0)
-            metric_->addItem(name, int(metric));
-        else if (!supported && index >= 0)
-            metric_->removeItem(index);
-    };
-    if (snapshot[legion::ThirdFanSpeed].status != legion::Status::Missing)
-        updateOptionalMetric(legion::ThirdFanSpeed, tr("Fan 3 speed"));
-    updateOptionalMetric(legion::IntegratedGpuUsage, tr("Integrated GPU usage"));
-    updateOptionalMetric(legion::GpuUsage, tr("Discrete GPU usage"));
-
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < 10000))
         return;
@@ -212,7 +262,8 @@ void HistoryPage::record(const legion::Snapshot &snapshot)
         const auto reading = snapshot[i];
         if (((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
                 && reading.status == legion::Status::Unsupported)
-            || (i == legion::ThirdFanSpeed && metric_->findData(int(legion::ThirdFanSpeed)) < 0))
+            || (i == legion::ThirdFanSpeed && (reading.status == legion::Status::Unsupported
+                                               || reading.status == legion::Status::Missing)))
             continue;
         insert.bindValue(0, now);
         insert.bindValue(1, static_cast<int>(i));

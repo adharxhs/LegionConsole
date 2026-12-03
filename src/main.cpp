@@ -32,6 +32,7 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStandardPaths>
 #include <QSettings>
 #include <QSysInfo>
@@ -152,7 +153,7 @@ int main(int argc, char **argv)
     app.setApplicationName("Legion Console");
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("io.github.adharxhs.LegionConsole");
-    app.setWindowIcon(QIcon::fromTheme(app.desktopFileName()));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QObject::tr("Read-only Lenovo Legion and LOQ telemetry"));
@@ -205,33 +206,43 @@ int main(int argc, char **argv)
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
 
-    const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode)
-                                  : QObject::tr("Live telemetry");
+    const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode) : QString();
     auto *dashboard = new Dashboard(source);
     auto *navigation = new ConsoleNavigation;
     window.setCentralWidget(navigation);
     navigation->setDeviceContext(simulated ? QObject::tr("Simulated device")
                                            : readIdentity(QStringLiteral("product_version")),
                                  source);
-    navigation->addPage(dashboard, QObject::tr("Overview"), "view-dashboard", false);
-    auto *performance = new PerformancePage(navigation);
-    const auto powerIndex = navigation->addPage(performance, QObject::tr("Power"), "preferences-system-power-management");
+    navigation->addPage(dashboard, QObject::tr("Overview"), "overview", false);
+    auto *powerPage = new QScrollArea;
+    powerPage->setWidgetResizable(true);
+    powerPage->setFrameShape(QFrame::NoFrame);
+    auto *powerContent = new QWidget;
+    auto *powerLayout = new QVBoxLayout(powerContent);
+    powerLayout->setContentsMargins(0, 20, 0, 24);
+    powerLayout->setSpacing(14);
+    auto *batteryPage = new BatteryPage;
+    auto *performance = new PerformancePage;
+    batteryPage->layout()->setContentsMargins(24, 0, 24, 0);
+    performance->layout()->setContentsMargins(24, 0, 24, 0);
+    powerLayout->addWidget(batteryPage);
+    powerLayout->addWidget(performance);
+    powerLayout->addStretch();
+    powerPage->setWidget(powerContent);
+    const auto powerIndex = navigation->addPage(powerPage, QObject::tr("Battery & Power"), "power");
     auto *fans = new FanPage(simulated, navigation);
-    const auto fansIndex = navigation->addPage(fans, QObject::tr("Fans"), "preferences-system-performance");
+    const auto fansIndex = navigation->addPage(fans, QObject::tr("Fans"), "fans");
     QObject::connect(dashboard->powerShortcut(), &QPushButton::clicked, navigation,
                      [navigation, powerIndex] { navigation->showPage(powerIndex); });
     QObject::connect(dashboard->fansShortcut(), &QPushButton::clicked, navigation,
                      [navigation, fansIndex] { navigation->showPage(fansIndex); });
-    auto *batteryPage = new BatteryPage(navigation);
-    navigation->addPage(batteryPage, QObject::tr("Battery"), "battery");
-    navigation->addPage(makeLightingPage(simulated), QObject::tr("Lighting"), "input-keyboard");
     auto *graphics = new GraphicsPage(navigation);
-    navigation->addPage(graphics, QObject::tr("Graphics"), "video-display");
-    navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display"), "preferences-desktop-display");
-    navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio-volume-high");
-    navigation->addPage(makeNetworkPage(simulated), QObject::tr("Network"), "network-wireless");
+    navigation->addPage(graphics, QObject::tr("Graphics"), "graphics");
+    navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display & Lighting"), "display");
+    navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio");
+    navigation->addPage(makeNetworkPage(simulated), QObject::tr("Network"), "network");
     auto *history = new HistoryPage(simulated, navigation);
-    navigation->addPage(history, QObject::tr("History"), "view-history");
+    navigation->addPage(history, QObject::tr("History"), "history");
 
     auto *diagnosticPage = new QWidget;
     auto *diagnosticLayout = new QVBoxLayout(diagnosticPage);
@@ -245,7 +256,7 @@ int main(int argc, char **argv)
     QObject::connect(copyReport, &QPushButton::clicked, report, [report] {
         QApplication::clipboard()->setText(report->toPlainText());
     });
-    navigation->addPage(diagnosticPage, QObject::tr("Diagnostics"), "utilities-system-monitor");
+    navigation->addPage(diagnosticPage, QObject::tr("Diagnostics"), "diagnostics");
     auto *preferences = new QWidget(navigation);
     auto *preferenceLayout = new QVBoxLayout(preferences);
     preferenceLayout->setContentsMargins(24, 20, 24, 24);
@@ -301,7 +312,7 @@ int main(int argc, char **argv)
         panelLayout->addWidget(visible);
     }
     settingsForm->addRow(QObject::tr("Overview panels"), panelOptions);
-    navigation->addPage(preferences, QObject::tr("Settings"), "preferences-system");
+    navigation->addPage(preferences, QObject::tr("Settings"), "settings");
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;
@@ -359,6 +370,7 @@ int main(int argc, char **argv)
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
                     legion::sampleActiveNvidia(sample.indicators);
                 }
+                legion::samplePrimaryGpu(sample.telemetry, sample.indicators);
                 if (readPower || currentTick % 10 == 0)
                     sample.power = readPowerStatus(simulated, scenario, simulatedMode);
                 return sample;

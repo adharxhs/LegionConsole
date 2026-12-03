@@ -325,19 +325,17 @@ QWidget *makeDisplayPage(bool simulated)
 {
     auto *page = new QWidget;
     auto *layout = pageLayout(page);
-    layout->addWidget(new LevelControl(QObject::tr("Screen brightness"), DesktopControl::ScreenBrightness, simulated,
+    auto *controls = new QFrame;
+    controls->setObjectName("panel");
+    auto *levels = new QVBoxLayout(controls);
+    levels->setContentsMargins(16, 14, 16, 14);
+    levels->setSpacing(14);
+    levels->addWidget(new LevelControl(QObject::tr("Screen brightness"), DesktopControl::ScreenBrightness, simulated,
                                      QObject::tr("KDE PowerDevil did not report a safe brightness range.")));
-    layout->addWidget(new Displays(simulated), 1);
-    return page;
-}
-
-QWidget *makeLightingPage(bool simulated)
-{
-    auto *page = new QWidget;
-    auto *layout = pageLayout(page);
-    layout->addWidget(new LevelControl(QObject::tr("Keyboard backlight"), DesktopControl::KeyboardBrightness, simulated,
+    levels->addWidget(new LevelControl(QObject::tr("Keyboard backlight"), DesktopControl::KeyboardBrightness, simulated,
                                      QObject::tr("UPower did not expose adjustable keyboard brightness.")));
-    layout->addStretch();
+    layout->addWidget(controls);
+    layout->addWidget(new Displays(simulated), 1);
     return page;
 }
 

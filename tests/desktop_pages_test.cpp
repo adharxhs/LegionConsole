@@ -30,11 +30,9 @@ private slots:
         ConsoleNavigation console;
         auto *audio = makeAudioPage(true);
         auto *display = makeDisplayPage(true);
-        auto *lighting = makeLightingPage(true);
         auto *network = makeNetworkPage(true);
         console.addPage(audio, "Audio", {});
         console.addPage(display, "Display", {});
-        console.addPage(lighting, "Lighting", {});
         console.addPage(network, "Network", {});
         console.show();
 
@@ -64,20 +62,17 @@ private slots:
         auto *modes = display->findChild<QPlainTextEdit *>();
         QVERIFY(modes && modes->toPlainText().contains("144 Hz (current)"));
 
-        navigation->setCurrentRow(2);
-        QVERIFY(lighting->isVisible());
-        QVERIFY(!lighting->findChild<QSpinBox *>());
-        auto *high = control(lighting, "Keyboard backlight: High");
-        auto *low = control(lighting, "Keyboard backlight: Low");
-        auto *off = control(lighting, "Keyboard backlight: Off");
+        auto *high = control(display, "Keyboard backlight: High");
+        auto *low = control(display, "Keyboard backlight: Low");
+        auto *off = control(display, "Keyboard backlight: Off");
         QVERIFY(high && low && off && low->isChecked() && !high->isChecked());
         high->click();
         QVERIFY(high->isChecked() && !low->isChecked());
         navigation->setCurrentRow(0);
-        navigation->setCurrentRow(2);
+        navigation->setCurrentRow(1);
         QVERIFY(high->isChecked());
 
-        navigation->setCurrentRow(3);
+        navigation->setCurrentRow(2);
         QVERIFY(network->isVisible());
         for (auto *button : network->findChildren<QPushButton *>()) {
             if (button->text() == "Turn Wi-Fi off") {

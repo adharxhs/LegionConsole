@@ -32,4 +32,17 @@ int main()
         std::cerr << "Unexpected simulator readings or status\n";
         return 1;
     }
+    auto history = first;
+    samplePrimaryGpu(history, normalIndicators);
+    if (history[PrimaryGpuUsage].value != first[GpuUsage].value || history[GpuTemperature].value != 43) {
+        std::cerr << "History must record the simulator's discrete GPU and temperature\n";
+        return 1;
+    }
+    auto sleeping = normalIndicators;
+    sleeping.gpus.back().usage = {Status::Missing};
+    samplePrimaryGpu(history, sleeping);
+    if (history[PrimaryGpuUsage].status != Status::Missing) {
+        std::cerr << "History must preserve a sleeping GPU gap without switching devices\n";
+        return 1;
+    }
 }

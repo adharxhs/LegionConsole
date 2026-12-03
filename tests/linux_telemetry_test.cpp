@@ -92,6 +92,8 @@ private slots:
         write("sys/class/drm/card1/device/vendor", "0x1002\n");
         write("sys/class/drm/card1/device/power/runtime_status", "suspended\n");
         write("sys/class/drm/card1/device/gpu_busy_percent", "42\n");
+        write("sys/class/drm/card1/device/hwmon/hwmon6/name", "amdgpu\n");
+        write("sys/class/drm/card1/device/hwmon/hwmon6/temp1_input", "57000\n");
         write("sys/class/drm/card1/device/mem_info_vram_used", "1073741824\n");
         write("sys/class/drm/card1/device/mem_info_vram_total", "4294967296\n");
 
@@ -112,11 +114,13 @@ private slots:
         QCOMPARE(indicators.battery.cycles, std::optional(75u));
         QCOMPARE(indicators.gpus.size(), 1);
         QCOMPARE(indicators.gpus.front().usage.status, Status::Missing);
+        QCOMPARE(indicators.gpus.front().temperature.status, Status::Missing);
         QVERIFY(!indicators.gpus.front().vram.has_value());
 
         write("proc/stat", "cpu 120 0 0 180 0 0 0 0\ncpu2 70 0 0 80 0 0 0 0\n");
         write("sys/class/drm/card1/device/power/runtime_status", "active\n");
         backend.sample(&indicators);
+        QCOMPARE(indicators.gpus.front().temperature.value, 57.0);
 
         QCOMPARE(indicators.cores.size(), 1);
         QCOMPARE(indicators.cores.front().first, 2u);

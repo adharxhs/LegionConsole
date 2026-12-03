@@ -21,7 +21,6 @@ private:
     QSqlDatabase database_;
     QWidget *chart_;
     QLabel *status_;
-    QComboBox *metric_;
     QComboBox *range_;
     QPushButton *export_;
     qint64 lastRecord_ = 0;

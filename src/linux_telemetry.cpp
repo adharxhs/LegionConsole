@@ -297,6 +297,13 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             if (gpu.runtime == "active") {
                 if (const auto usage = read<double>(device / "gpu_busy_percent"); usage && *usage >= 0 && *usage <= 100)
                     gpu.usage = {Status::Available, *usage};
+                visitEntries(device / "hwmon", [&](const fs::path &sensor) {
+                    if (read<std::string>(sensor / "name") != "amdgpu")
+                        return;
+                    if (const auto temperature = read<double>(sensor / "temp1_input");
+                        temperature && std::isfinite(*temperature))
+                        gpu.temperature = {Status::Available, *temperature / 1000};
+                });
                 const auto used = read<double>(device / "mem_info_vram_used");
                 const auto total = read<double>(device / "mem_info_vram_total");
                 constexpr double bytesPerGib = 1024.0 * 1024 * 1024;

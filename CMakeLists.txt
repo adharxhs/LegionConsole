@@ -29,6 +29,8 @@ if(LEGION_BUILD_GUI)
     target_include_directories(legion_desktop_controls PUBLIC src)
     target_link_libraries(legion_desktop_controls PUBLIC Qt6::DBus)
     add_executable(legion-console src/main.cpp src/history.cpp src/dashboard.cpp src/battery_page.cpp src/performance_page.cpp src/fan_page.cpp src/console_navigation.cpp src/desktop_pages.cpp src/network_page.cpp)
+    target_sources(legion-console PRIVATE assets/icons.qrc)
+    set_target_properties(legion-console PROPERTIES AUTORCC ON)
     target_link_libraries(legion-console PRIVATE legion_telemetry legion_charging legion_desktop_controls Qt6::Widgets Qt6::Concurrent Qt6::Sql Qt6::DBus)
     if(BUILD_TESTING)
         find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -94,7 +96,7 @@ if(LEGION_BUILD_GUI)
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
     set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
     set(CPACK_RPM_PACKAGE_LICENSE "Unspecified")
-    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase, polkit")
+    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase, qt6-qtsvg, polkit")
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
         /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable
         /usr/share/icons/hicolor/scalable/apps /usr/share/applications

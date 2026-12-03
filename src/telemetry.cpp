@@ -1,5 +1,7 @@
 #include "indicators.h"
 
+#include <algorithm>
+
 namespace legion {
 
 Snapshot simulate(unsigned tick, Scenario scenario)
@@ -16,6 +18,8 @@ Snapshot simulate(unsigned tick, Scenario scenario)
         {Unsupported},
         {Available, 12.5 + tick % 14},
         {Available, 30.0 + (tick % 6) / 10.0},
+        {Missing},
+        {Missing},
     }};
 
     if (scenario == Scenario::DiscreteOnly)
@@ -66,6 +70,24 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
         indicators.gpus.push_back({"dGPU", {scenario == Scenario::Limited ? Status::Unsupported : status, 0}, {}, {}});
     }
     return indicators;
+}
+
+void samplePrimaryGpu(Snapshot &snapshot, const Indicators &indicators)
+{
+    const auto &gpus = indicators.gpus;
+    if (gpus.empty()) {
+        snapshot[PrimaryGpuUsage] = {Status::Unsupported};
+        snapshot[GpuTemperature] = {Status::Unsupported};
+        return;
+    }
+    const auto discrete = std::ranges::find_if(gpus, [](const auto &gpu) {
+        return gpu.vendor == "0x10de" || (gpu.address == "dGPU" && gpu.usage.status != Status::Unsupported);
+    });
+    const auto &gpu = discrete != gpus.end() ? *discrete : gpus.front();
+    snapshot[PrimaryGpuUsage] = gpu.usage;
+    snapshot[GpuTemperature] = gpu.temperature;
+    if (gpu.temperature.status == Status::Missing && (discrete != gpus.end() || gpus.size() == 1))
+        snapshot[GpuTemperature] = indicators.gpuTemperature;
 }
 
 }

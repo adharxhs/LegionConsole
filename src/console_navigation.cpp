@@ -24,8 +24,8 @@ ConsoleNavigation::ConsoleNavigation(QWidget *parent) : QWidget(parent)
     sidebarLayout->setSpacing(18);
     auto *identity = new QHBoxLayout;
     identity->setSpacing(8);
-    auto *mark = new QLabel(QStringLiteral("LC"));
-    mark->setObjectName("consoleMark");
+    auto *mark = new QLabel;
+    mark->setPixmap(QIcon(QStringLiteral(":/icons/app.svg")).pixmap(QSize(32, 32), devicePixelRatioF()));
     mark->setAlignment(Qt::AlignCenter);
     mark->setFixedSize(32, 32);
     identity->addWidget(mark);
@@ -73,6 +73,7 @@ void ConsoleNavigation::setDeviceContext(const QString &device, const QString &s
 {
     device_->setText(device);
     source_->setText(source);
+    source_->setVisible(!source.isEmpty());
     device_->parentWidget()->show();
 }
 
@@ -93,7 +94,8 @@ int ConsoleNavigation::addPage(QWidget *page, const QString &name, const QString
     } else {
         pages_->addWidget(page);
     }
-    auto *item = new QListWidgetItem(QIcon::fromTheme(icon), name, navigation_);
+    const auto pageIcon = icon.isEmpty() ? QIcon() : QIcon(QStringLiteral(":/icons/%1.svg").arg(icon));
+    auto *item = new QListWidgetItem(pageIcon, name, navigation_);
     item->setSizeHint(QSize(132, 40));
     if (navigation_->currentRow() < 0)
         navigation_->setCurrentRow(0);
