@@ -61,7 +61,7 @@ protected:
         painter.drawText(QPointF(area.left(), area.bottom() + 19), tr("%1 °C").arg(low));
         painter.drawText(QRectF(0, area.bottom(), width(), 25), Qt::AlignRight | Qt::AlignVCenter, tr("%1 °C").arg(high));
         const bool dark = palette.color(QPalette::Window).lightness() < 128;
-        const std::array colors{QColor(dark ? "#60a5fa" : "#2059bd"), QColor(dark ? "#2dd4bf" : "#0b7067")};
+        const std::array colors{QColor(dark ? "#60a5fa" : "#416786"), QColor(dark ? "#2dd4bf" : "#367267")};
         for (std::size_t fan = 0; fan < colors.size(); ++fan) {
             painter.setPen(QPen(colors[fan], 2));
             std::optional<QPointF> prior;

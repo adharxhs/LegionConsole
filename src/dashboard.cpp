@@ -231,8 +231,8 @@ void setTemperature(QLabel &label, legion::Reading value)
     // Transition from blue to amber to red across the common laptop temperature range.
     const double hue = heat < .65 ? 205 - heat / .65 * 173 : 32 * (1 - heat) / .35;
     const bool dark = label.window()->palette().color(QPalette::Window).lightness() < 128;
-    const auto foreground = QColor::fromHsvF(hue / 360, dark ? .52 : .9, dark ? .99 : .33);
-    const auto background = QColor::fromHsvF(hue / 360, dark ? .55 : .20, dark ? .22 : .96);
+    const auto foreground = QColor::fromHsvF(hue / 360, dark ? .52 : .45, dark ? .99 : .31);
+    const auto background = QColor::fromHsvF(hue / 360, dark ? .55 : .15, dark ? .22 : .86);
     label.setStyleSheet(QStringLiteral("color: %1; background: %2; border-radius: 3px; padding: 5px 9px;")
                         .arg(foreground.name(), background.name()));
 }
@@ -512,20 +512,20 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
     const auto color = [light](const char *day, const char *night) {
         return QColor(light ? day : night);
     };
-    palette.setColor(QPalette::Window, color("#eef3f9", "#101216"));
-    palette.setColor(QPalette::WindowText, color("#17263a", "#e7edf5"));
-    palette.setColor(QPalette::Base, color("#ffffff", "#151a21"));
-    palette.setColor(QPalette::AlternateBase, color("#f1f5fa", "#1c222b"));
+    palette.setColor(QPalette::Window, color("#dfe0d8", "#101216"));
+    palette.setColor(QPalette::WindowText, color("#323934", "#e7edf5"));
+    palette.setColor(QPalette::Base, color("#eaeae2", "#151a21"));
+    palette.setColor(QPalette::AlternateBase, color("#e0e4db", "#1c222b"));
     palette.setColor(QPalette::Text, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Button, color("#e0eaf6", "#252d38"));
+    palette.setColor(QPalette::Button, color("#d4dbd2", "#252d38"));
     palette.setColor(QPalette::ButtonText, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Highlight, color("#2059bd", "#3b82f6"));
-    palette.setColor(QPalette::HighlightedText, color("#ffffff", "#081223"));
-    palette.setColor(QPalette::Link, color("#0b7067", "#2dd4bf"));
-    palette.setColor(QPalette::Mid, color("#cbd7e6", "#2b3441"));
-    palette.setColor(QPalette::Shadow, color("#75869b", "#65758b"));
-    palette.setColor(QPalette::PlaceholderText, color("#52647c", "#94a3b8"));
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, color("#596c84", "#8896a9"));
+    palette.setColor(QPalette::Highlight, color("#4c646c", "#3b82f6"));
+    palette.setColor(QPalette::HighlightedText, color("#f0efe7", "#081223"));
+    palette.setColor(QPalette::Link, color("#3c6154", "#2dd4bf"));
+    palette.setColor(QPalette::Mid, color("#c2c8bf", "#2b3441"));
+    palette.setColor(QPalette::Shadow, color("#7e8b83", "#65758b"));
+    palette.setColor(QPalette::PlaceholderText, color("#535e55", "#94a3b8"));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, color("#626c63", "#8896a9"));
     QString style = QStringLiteral(R"(
         QWidget { color: @text; }
         QMainWindow, QScrollArea > QWidget > QWidget { background: @window; }
@@ -633,9 +633,9 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
     };
     for (const auto &[token, role] : colors)
         style.replace(QLatin1String(token), palette.color(role).name());
-    style.replace(QStringLiteral("@accentHover"), color("#1b50aa", "#629bfa").name());
-    style.replace(QStringLiteral("@accentPressed"), color("#18458f", "#5488db").name());
-    style.replace(QStringLiteral("@accentText"), color("#2059bd", "#79afff").name());
+    style.replace(QStringLiteral("@accentHover"), color("#425b62", "#629bfa").name());
+    style.replace(QStringLiteral("@accentPressed"), color("#384f56", "#5488db").name());
+    style.replace(QStringLiteral("@accentText"), color("#425a61", "#79afff").name());
     style.replace(QStringLiteral("@accent"), palette.color(QPalette::Highlight).name());
     style.replace(QStringLiteral("@disabled"), palette.color(QPalette::Disabled, QPalette::ButtonText).name());
     window.setStyleSheet(style);

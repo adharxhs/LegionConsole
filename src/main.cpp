@@ -276,8 +276,11 @@ int main(int argc, char **argv)
     appearance->setCurrentIndex(appearanceIndex < 0 ? appearance->findData(int(ConsoleAppearance::Dark))
                                                    : appearanceIndex);
     settingsForm->addRow(QObject::tr("Appearance"), appearance);
+    std::optional<DashboardSample> latestSample;
     const auto applyAppearance = [&] {
         applyConsoleTheme(window, static_cast<ConsoleAppearance>(appearance->currentData().toInt()));
+        if (latestSample)
+            dashboard->updateReadings(latestSample->telemetry, latestSample->indicators);
     };
     applyAppearance();
     QObject::connect(appearance, &QComboBox::currentIndexChanged, preferences, [&] {
@@ -333,7 +336,7 @@ int main(int argc, char **argv)
             : conservationMessage(power.capability == "available" ? QString() : power.capability));
     };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
-        auto sample = watcher.result();
+        auto &sample = latestSample.emplace(watcher.result());
         history->record(sample.telemetry);
         if (sample.power && sample.powerRevision == powerRevision) {
             power = *sample.power;

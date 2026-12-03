@@ -44,12 +44,12 @@ struct Series {
 };
 
 constexpr std::array series{
-    Series{legion::CpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "CPU usage"), Usage, Qt::SolidLine, "#60a5fa", "#1d56ad"},
-    Series{legion::CpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "CPU temperature"), Temperature, Qt::DashLine, "#fbbf61", "#9a470a"},
-    Series{legion::PrimaryGpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "GPU usage"), Usage, Qt::DotLine, "#32d9b9", "#086e61"},
-    Series{legion::GpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "GPU temperature"), Temperature, Qt::DashDotLine, "#ff82a7", "#a61d53"},
-    Series{legion::FanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 1"), Speed, Qt::DashDotDotLine, "#c1a4fd", "#6733b1"},
-    Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed, Qt::CustomDashLine, "#a7d96b", "#426c15"},
+    Series{legion::CpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "CPU usage"), Usage, Qt::SolidLine, "#60a5fa", "#416786"},
+    Series{legion::CpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "CPU temperature"), Temperature, Qt::DashLine, "#fbbf61", "#8d592f"},
+    Series{legion::PrimaryGpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "GPU usage"), Usage, Qt::DotLine, "#32d9b9", "#367267"},
+    Series{legion::GpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "GPU temperature"), Temperature, Qt::DashDotLine, "#ff82a7", "#97546a"},
+    Series{legion::FanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 1"), Speed, Qt::DashDotDotLine, "#c1a4fd", "#705e8c"},
+    Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed, Qt::CustomDashLine, "#a7d96b", "#61703f"},
 };
 
 class Chart final : public QWidget {
