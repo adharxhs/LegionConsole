@@ -8,7 +8,7 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
-class QPaintEvent;
+class HistoryChart;
 
 class HistoryPage final : public QWidget {
 public:
@@ -19,7 +19,7 @@ public:
 private:
     void exportCsv();
     QSqlDatabase database_;
-    QWidget *chart_;
+    HistoryChart *chart_;
     QLabel *status_;
     QComboBox *range_;
     QPushButton *export_;

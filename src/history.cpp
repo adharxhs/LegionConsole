@@ -5,6 +5,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
+#include <QFrame>
+#include <QGridLayout>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QShowEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
@@ -18,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -52,50 +58,36 @@ constexpr std::array series{
     Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed, Qt::CustomDashLine, "#a7d96b", "#61703f"},
 };
 
-class Chart final : public QWidget {
+using SeriesButtons = std::array<QPushButton *, series.size()>;
+
+}
+
+class HistoryChart final : public QWidget {
 public:
-    Chart(QSqlDatabase &database, QComboBox &range, QWidget *parent)
-        : QWidget(parent), database_(database), range_(range)
+    HistoryChart(QSqlDatabase &database, QComboBox &range, QLabel &timestamp, SeriesButtons buttons)
+        : database_(database), range_(range), timestamp_(timestamp), buttons_(buttons)
     {
-        setMinimumHeight(255);
-        setAccessibleName(tr("Combined history of CPU and GPU usage and temperature, and both fan speeds"));
+        setObjectName("historyPlot");
+        setMinimumHeight(230);
+        setFocusPolicy(Qt::StrongFocus);
+        setMouseTracking(true);
+        setAccessibleName(tr("Combined telemetry chart"));
+        setAccessibleDescription(tr("Use the left and right arrow keys to inspect samples."));
+        for (auto *button : buttons_) {
+            connect(button, &QPushButton::toggled, this, [this] {
+                updateReadout();
+                update();
+            });
+        }
     }
 
-protected:
-    void paintEvent(QPaintEvent *) override
+    void reload()
     {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto foreground = palette().color(QPalette::Text);
-        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
-        const auto linePen = [dark](const Series &item) {
-            QPen pen(QColor(dark ? item.darkColor : item.lightColor), 2, item.style, Qt::FlatCap);
-            if (item.style == Qt::CustomDashLine)
-                pen.setDashPattern({7, 2, 2, 2});
-            return pen;
-        };
-
-        const int legendColumns = width() >= 570 ? 3 : 2;
-        const int legendWidth = width() / legendColumns;
-        for (std::size_t i = 0; i < series.size(); ++i) {
-            const auto &item = series[i];
-            const int x = int(i % legendColumns) * legendWidth + 8;
-            const int y = int(i / legendColumns) * 21 + 14;
-            painter.setPen(linePen(item));
-            painter.drawLine(x, y, x + 32, y);
-            painter.setPen(foreground);
-            painter.drawText(QRect(x + 39, y - 10, legendWidth - 40, 20), Qt::AlignVCenter,
-                             QCoreApplication::translate("HistoryPage", item.label));
-        }
-
-        const int legendHeight = int(series.size()) / legendColumns * 21;
-        const auto area = QRectF(rect()).adjusted(105, legendHeight + 14, -68, -30);
-        if (area.width() <= 0 || area.height() <= 0)
+        if (!isVisible())
             return;
-        const auto end = QDateTime::currentDateTime();
-        const auto duration = range_.currentData().toLongLong();
-        const auto start = end.addMSecs(-duration);
-        const auto startMs = start.toMSecsSinceEpoch();
+        points_.clear();
+        end_ = QDateTime::currentMSecsSinceEpoch();
+        start_ = end_ - range_.currentData().toLongLong();
         QStringList metricIds;
         for (const auto &item : series)
             metricIds.append(QString::number(item.metric));
@@ -104,91 +96,276 @@ protected:
         query.prepare(QStringLiteral("SELECT time, metric, value FROM samples "
                                      "WHERE time BETWEEN ? AND ? AND metric IN (%1) ORDER BY time")
                           .arg(metricIds.join(',')));
-        query.addBindValue(startMs);
-        query.addBindValue(end.toMSecsSinceEpoch());
-        if (!query.exec()) {
-            painter.drawText(area, Qt::AlignCenter, tr("Could not read telemetry history"));
-            return;
-        }
-
-        std::array<QList<QPointF>, series.size()> points;
-        std::array<double, 3> low{0, 0, 0};
-        std::array<double, 3> high{100, 100, 1000};
-        bool hasReadings = false;
-        while (query.next()) {
+        query.addBindValue(start_);
+        query.addBindValue(end_);
+        loadFailed_ = !query.exec();
+        while (!loadFailed_ && query.next()) {
             const auto metric = query.value(1).toUInt();
             const auto found = std::ranges::find_if(series, [metric](const auto &item) { return item.metric == metric; });
             if (found == series.end())
                 continue;
-            const auto x = (query.value(0).toLongLong() - startMs) / double(duration);
+            const auto time = query.value(0).toLongLong();
+            if (points_.empty() || points_.back().time != time)
+                points_.push_back({time, {}});
             const auto value = query.value(2);
-            const double y = value.isNull() ? qQNaN() : value.toDouble();
-            points[found - series.begin()].append({x, y});
-            if (std::isfinite(y)) {
-                hasReadings = true;
-                low[found->scale] = std::min(low[found->scale], y);
-                high[found->scale] = std::max(high[found->scale], y);
+            if (!value.isNull() && std::isfinite(value.toDouble()))
+                points_.back().values[found - series.begin()] = value.toDouble();
+        }
+        // Leave room before the first sample without filling a fresh session with empty time.
+        if (!points_.empty())
+            start_ = std::max(start_, points_.front().time - 3000);
+        if (inspection_ && (*inspection_ < start_ || *inspection_ > end_))
+            inspection_.reset();
+        updateReadout();
+        update();
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        updateSwatches();
+        reload();
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange && isVisible())
+            updateSwatches();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        const auto area = plotArea();
+        if (area.contains(event->position()) && !points_.empty()) {
+            const auto fraction = (event->position().x() - area.left()) / area.width();
+            inspect(points_[closest(start_ + qRound64(fraction * (end_ - start_)))].time);
+        } else {
+            inspect({});
+        }
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        inspect({});
+        QWidget::leaveEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            inspect({});
+        } else if (!points_.empty() && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+            auto index = closest(inspection_.value_or(points_.back().time));
+            if (event->key() == Qt::Key_Left && index > 0)
+                --index;
+            else if (event->key() == Qt::Key_Right && index + 1 < points_.size())
+                ++index;
+            inspect(points_[index].time);
+        } else {
+            QWidget::keyPressEvent(event);
+        }
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto foreground = palette().color(QPalette::Text);
+        const auto grid = palette().color(QPalette::Mid);
+        const auto area = plotArea();
+        if (area.width() <= 0 || area.height() <= 0 || end_ <= start_)
+            return;
+        if (hasFocus()) {
+            painter.setPen(QPen(window()->palette().color(QPalette::Highlight), 1));
+            painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 6, 6);
+        }
+
+        std::array<double, 3> low{};
+        std::array<double, 3> high{100, 100, 1000};
+        std::array<bool, 3> visible{};
+        const auto anySelected = std::ranges::any_of(buttons_, &QPushButton::isChecked);
+        bool hasReadings = false;
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            if (!buttons_[i]->isChecked())
+                continue;
+            const auto scale = series[i].scale;
+            visible[scale] = true;
+            for (const auto &point : points_) {
+                if (const auto value = point.values[i]) {
+                    hasReadings = true;
+                    low[scale] = std::min(low[scale], *value);
+                    high[scale] = std::max(high[scale], *value);
+                }
             }
         }
         low[Temperature] = std::floor(low[Temperature] / 20) * 20;
         high[Temperature] = std::ceil(high[Temperature] / 20) * 20;
         high[Speed] = std::ceil(high[Speed] / 500) * 500;
+        const auto xAt = [&](qint64 time) {
+            return area.left() + area.width() * (time - start_) / double(end_ - start_);
+        };
+        const auto position = [&](qint64 time, std::size_t i, double value) {
+            const auto scale = series[i].scale;
+            return QPointF(xAt(time), area.bottom() - area.height() * (value - low[scale]) / (high[scale] - low[scale]));
+        };
 
         for (int tick = 0; tick <= 4; ++tick) {
             const double fraction = tick / 4.0;
             const double y = area.bottom() - area.height() * fraction;
             const auto tickValue = [&](Scale scale) { return qRound(low[scale] + (high[scale] - low[scale]) * fraction); };
-            painter.setPen(palette().color(QPalette::Mid));
+            painter.setPen(grid);
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             painter.setPen(foreground);
-            painter.drawText(QRectF(0, y - 9, area.left() - 8, 18), Qt::AlignRight | Qt::AlignVCenter,
-                             tr("%1% · %2 °C").arg(tickValue(Usage)).arg(tickValue(Temperature)));
-            painter.drawText(QRectF(area.right() + 8, y - 9, 60, 18), Qt::AlignVCenter,
-                             tr("%1 RPM").arg(tickValue(Speed)));
+            QStringList labels;
+            if (visible[Usage])
+                labels.append(tr("%1%").arg(tickValue(Usage)));
+            if (visible[Temperature])
+                labels.append(tr("%1 °C").arg(tickValue(Temperature)));
+            painter.drawText(QRectF(0, y - 9, area.left() - 8, 18), Qt::AlignRight | Qt::AlignVCenter, labels.join(" · "));
+            if (visible[Speed])
+                painter.drawText(QRectF(area.right() + 8, y - 9, 64, 18), Qt::AlignVCenter,
+                                 tr("%1 RPM").arg(tickValue(Speed)));
         }
-        painter.drawText(QPointF(area.left(), area.bottom() + 22),
-                         start.toString(duration == day ? QStringLiteral("ddd HH:mm") : QStringLiteral("HH:mm:ss")));
-        painter.drawText(QRectF(area.left(), area.bottom() + 8, area.width(), 20),
-                         Qt::AlignRight | Qt::AlignVCenter, tr("Now"));
+
+        const auto duration = end_ - start_;
+        const int divisions = area.width() < 420 || duration < 15000 ? 2 : 4;
+        for (int tick = 0; tick <= divisions; ++tick) {
+            const auto time = start_ + (end_ - start_) * tick / divisions;
+            const auto x = xAt(time);
+            const auto format = duration <= minute ? QStringLiteral("HH:mm:ss")
+                : duration > 12 * hour ? QStringLiteral("MMM d HH:mm") : QStringLiteral("HH:mm");
+            painter.setPen(grid);
+            painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            painter.setPen(foreground);
+            painter.drawText(QRectF(x - 42, area.bottom() + 5, 84, 20), Qt::AlignCenter,
+                             tick == divisions ? tr("Now") : QDateTime::fromMSecsSinceEpoch(time).toString(format));
+        }
         if (!hasReadings) {
-            painter.drawText(area, Qt::AlignCenter, tr("No readings in this time range"));
+            painter.drawText(area, Qt::AlignCenter, loadFailed_ ? tr("Could not read telemetry history")
+                             : anySelected ? tr("No readings in this time range") : tr("Select a series to show its history"));
             return;
         }
 
-        painter.setClipRect(area.adjusted(-2, -2, 2, 2));
+        painter.setClipRect(area.adjusted(-3, -3, 3, 3));
         for (std::size_t i = 0; i < series.size(); ++i) {
-            const auto &item = series[i];
-            const auto scale = item.scale;
-            painter.setPen(linePen(item));
+            if (!buttons_[i]->isChecked())
+                continue;
+            painter.setPen(seriesPen(i));
             QPainterPath line;
-            bool connected = false;
-            double previousX = 0;
-            for (const auto &point : points[i]) {
-                if (!std::isfinite(point.y())) {
-                    connected = false;
+            std::optional<qint64> previous;
+            for (const auto &point : points_) {
+                const auto value = point.values[i];
+                if (!value) {
+                    previous.reset();
                     continue;
                 }
-                const QPointF position(area.left() + point.x() * area.width(),
-                                       area.bottom() - (point.y() - low[scale]) / (high[scale] - low[scale]) * area.height());
-                if (connected && (point.x() - previousX) * duration <= 20000) {
-                    line.lineTo(position);
+                const auto at = position(point.time, i, *value);
+                if (previous && point.time - *previous <= 20000) {
+                    line.lineTo(at);
                 } else {
-                    line.moveTo(position);
-                    painter.drawEllipse(position, 1.5, 1.5);
+                    line.moveTo(at);
+                    painter.drawEllipse(at, 1.5, 1.5);
                 }
-                previousX = point.x();
-                connected = true;
+                previous = point.time;
             }
             painter.drawPath(line);
+        }
+        if (inspection_ && !points_.empty()) {
+            const auto &point = points_[closest(*inspection_)];
+            const auto x = xAt(point.time);
+            painter.setPen(QPen(foreground, 1, Qt::DashLine));
+            painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            for (std::size_t i = 0; i < series.size(); ++i) {
+                if (buttons_[i]->isChecked() && point.values[i]) {
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(seriesPen(i).color());
+                    painter.drawEllipse(position(point.time, i, *point.values[i]), 3, 3);
+                }
+            }
         }
     }
 
 private:
+    struct Sample {
+        qint64 time;
+        std::array<std::optional<double>, series.size()> values;
+    };
+
+    QRectF plotArea() const { return QRectF(rect()).adjusted(105, 12, -72, -31); }
+
+    QPen seriesPen(std::size_t index) const
+    {
+        const auto &item = series[index];
+        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
+        QPen pen(QColor(dark ? item.darkColor : item.lightColor), 2, item.style, Qt::FlatCap);
+        if (item.style == Qt::CustomDashLine)
+            pen.setDashPattern({7, 2, 2, 2});
+        return pen;
+    }
+
+    std::size_t closest(qint64 time) const
+    {
+        const auto next = std::ranges::lower_bound(points_, time, {}, &Sample::time);
+        if (next == points_.end())
+            return points_.size() - 1;
+        if (next != points_.begin() && time - (next - 1)->time < next->time - time)
+            return next - points_.begin() - 1;
+        return next - points_.begin();
+    }
+
+    void inspect(std::optional<qint64> time)
+    {
+        if (inspection_ == time)
+            return;
+        inspection_ = time;
+        updateReadout();
+        update();
+    }
+
+    void updateReadout()
+    {
+        const auto *point = points_.empty() ? nullptr : &points_[closest(inspection_.value_or(points_.back().time))];
+        timestamp_.setText(point ? (inspection_ ? tr("Sample at %1") : tr("Latest sample at %1"))
+                                       .arg(QDateTime::fromMSecsSinceEpoch(point->time).toString("MMM d, HH:mm:ss"))
+                                 : tr("No samples in range"));
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            const auto &item = series[i];
+            const auto label = QCoreApplication::translate("HistoryPage", item.label);
+            const auto value = point && point->values[i]
+                ? tr("%1 %2").arg(*point->values[i], 0, 'g', 4).arg(QString::fromUtf8(units[item.metric]))
+                : tr("—");
+            auto *button = buttons_[i];
+            button->setText(tr("%1  ·  %2").arg(label, value));
+            button->setAccessibleName(tr("%1, %2").arg(label, value));
+            button->setToolTip(button->isChecked() ? tr("Hide %1").arg(label) : tr("Show %1").arg(label));
+        }
+    }
+
+    void updateSwatches()
+    {
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            QPixmap swatch(26, 14);
+            swatch.fill(Qt::transparent);
+            QPainter brush(&swatch);
+            brush.setPen(seriesPen(i));
+            brush.drawLine(0, 7, 26, 7);
+            brush.end();
+            buttons_[i]->setIcon(QIcon(swatch));
+        }
+    }
+
     QSqlDatabase &database_;
     QComboBox &range_;
+    QLabel &timestamp_;
+    SeriesButtons buttons_;
+    std::vector<Sample> points_;
+    std::optional<qint64> inspection_;
+    qint64 start_ = 0;
+    qint64 end_ = 0;
+    bool loadFailed_ = false;
 };
-
-}
 
 HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     : QWidget(parent), database_(QSqlDatabase::addDatabase("QSQLITE", "telemetry-history"))
@@ -204,21 +381,45 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     range_ = new QComboBox(this);
     range_->setAccessibleName(tr("History time range"));
     range_->addItem(tr("Last minute"), minute);
+    range_->addItem(tr("Last 5 minutes"), 5 * minute);
     range_->addItem(tr("Last 15 minutes"), hour / 4);
     range_->addItem(tr("Last hour"), hour);
     range_->addItem(tr("Last 6 hours"), 6 * hour);
     range_->addItem(tr("Last 24 hours"), day);
-    auto *filters = new QHBoxLayout;
-    filters->addStretch();
-    filters->addWidget(range_);
-    layout->addLayout(filters);
-    chart_ = new Chart(database_, *range_, this);
-    layout->addWidget(chart_, 1);
+    auto *toolbar = new QHBoxLayout;
+    toolbar->addWidget(new QLabel(tr("Time range")));
+    toolbar->addWidget(range_);
+    toolbar->addStretch();
+    export_ = new QPushButton(tr("Export CSV"), this);
+    export_->setAccessibleName(tr("Export selected range as CSV"));
+    toolbar->addWidget(export_);
+    layout->addLayout(toolbar);
+
+    auto *card = new QFrame;
+    card->setObjectName("panel");
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(12, 12, 12, 12);
+    auto *timestamp = new QLabel;
+    timestamp->setObjectName("secondary");
+    cardLayout->addWidget(timestamp);
+    auto *legend = new QGridLayout;
+    SeriesButtons buttons{};
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        auto *button = new QPushButton;
+        button->setObjectName("historySeries");
+        button->setCheckable(true);
+        button->setChecked(true);
+        button->setIconSize(QSize(26, 14));
+        buttons[i] = button;
+        legend->addWidget(button, int(i % 2), int(i / 2));
+    }
+    cardLayout->addLayout(legend);
+    chart_ = new HistoryChart(database_, *range_, *timestamp, buttons);
+    cardLayout->addWidget(chart_, 1);
+    layout->addWidget(card, 1);
     status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Samples are retained for 24 hours"), this);
+    status_->setObjectName("secondary");
     layout->addWidget(status_);
-    export_ = new QPushButton(tr("Export selected range as CSV"), this);
-    export_->setProperty("primaryAction", true);
-    layout->addWidget(export_, 0, Qt::AlignLeft);
 
     bool ready = !database_.databaseName().isEmpty() && database_.open();
     if (ready) {
@@ -227,14 +428,14 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
                             "value REAL, status INTEGER, PRIMARY KEY(metric, time))")
             && schema.exec("CREATE INDEX IF NOT EXISTS samples_time ON samples (time)");
     }
-    chart_->setVisible(ready);
+    card->setVisible(ready);
     range_->setEnabled(ready);
     export_->setEnabled(ready);
     if (!ready) {
         database_.close();
         status_->setText(tr("Telemetry history could not be opened"));
     }
-    connect(range_, &QComboBox::currentIndexChanged, chart_, qOverload<>(&QWidget::update));
+    connect(range_, &QComboBox::currentIndexChanged, chart_, &HistoryChart::reload);
     connect(export_, &QPushButton::clicked, this, &HistoryPage::exportCsv);
 }
 
@@ -281,7 +482,7 @@ void HistoryPage::record(const legion::Snapshot &snapshot)
         return;
     }
     lastRecord_ = now;
-    chart_->update();
+    chart_->reload();
 }
 
 void HistoryPage::exportCsv()
