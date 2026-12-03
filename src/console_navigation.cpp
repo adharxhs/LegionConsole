@@ -45,36 +45,11 @@ ConsoleNavigation::ConsoleNavigation(QWidget *parent) : QWidget(parent)
     navigation_->setMinimumWidth(0);
     sidebarLayout->addWidget(navigation_, 1);
 
-    auto *context = new QFrame;
-    context->setObjectName("consoleDevice");
-    auto *contextLayout = new QVBoxLayout(context);
-    contextLayout->setContentsMargins(10, 9, 10, 9);
-    contextLayout->setSpacing(4);
-    device_ = new QLabel;
-    device_->setObjectName("deviceName");
-    device_->setTextFormat(Qt::PlainText);
-    device_->setWordWrap(true);
-    source_ = new QLabel;
-    source_->setObjectName("deviceSource");
-    source_->setTextFormat(Qt::PlainText);
-    source_->setWordWrap(true);
-    contextLayout->addWidget(device_);
-    contextLayout->addWidget(source_);
-    context->hide();
-    sidebarLayout->addWidget(context);
     layout->addWidget(sidebar);
 
     pages_ = new QStackedWidget;
     layout->addWidget(pages_, 1);
     connect(navigation_, &QListWidget::currentRowChanged, pages_, &QStackedWidget::setCurrentIndex);
-}
-
-void ConsoleNavigation::setDeviceContext(const QString &device, const QString &source)
-{
-    device_->setText(device);
-    source_->setText(source);
-    source_->setVisible(!source.isEmpty());
-    device_->parentWidget()->show();
 }
 
 int ConsoleNavigation::addPage(QWidget *page, const QString &name, const QString &icon, bool showTitle)

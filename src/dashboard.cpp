@@ -151,14 +151,20 @@ private:
 
 class ReadingBar final : public QWidget {
 public:
-    explicit ReadingBar(const QString &name, const QString &unit)
+    explicit ReadingBar(const QString &name, const QString &unit, bool stackedLabels = false)
         : unit_(unit)
     {
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
         value_ = reading(name);
-        addRow(*layout, name, value_);
+        if (stackedLabels) {
+            layout->addWidget(label(name, "secondary"));
+            value_->setWordWrap(true);
+            layout->addWidget(value_);
+        } else {
+            addRow(*layout, name, value_);
+        }
         bar_ = new QProgressBar;
         bar_->setAccessibleName(name);
         bar_->setRange(0, 1000);
@@ -262,14 +268,8 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
         header->addWidget(label(source, "telemetrySource"));
     layout->addLayout(header);
 
-    panelsLayout_ = new QHBoxLayout;
+    panelsLayout_ = new QGridLayout;
     panelsLayout_->setSpacing(14);
-    for (auto *&column : panelColumns_) {
-        column = new QVBoxLayout;
-        column->setSpacing(14);
-        column->addStretch();
-        panelsLayout_->addLayout(column);
-    }
     layout->addLayout(panelsLayout_);
 
     auto *compute = panel();
@@ -286,27 +286,29 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     compute->addLayout(coresLayout_);
     clock_ = new ReadingBar(tr("Average CPU clock"), tr("MHz"));
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"));
+    compute->addStretch();
     compute->addWidget(clock_);
     compute->addWidget(swap_);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = compute->parentWidget();
 
     auto *thermal = panel();
     fansShortcut_ = addPanelHeading(*thermal, tr("Thermals"), tr("Fan curve →"));
-    auto *temperatures = new QHBoxLayout;
-    const auto addSensor = [temperatures](const QString &name) {
-        auto *sensor = new QFrame;
-        sensor->setObjectName("telemetryTile");
-        auto *display = new QVBoxLayout(sensor);
+    const auto addTile = [](QHBoxLayout &tiles, const QString &name, const char *role) {
+        auto *tile = new QFrame;
+        tile->setObjectName("telemetryTile");
+        auto *display = new QVBoxLayout(tile);
         display->setContentsMargins(10, 8, 10, 8);
         display->setSpacing(4);
         display->addWidget(label(name, "secondary"));
-        auto *value = reading(name, "temperatureValue");
+        auto *value = reading(name, role);
+        value->setWordWrap(true);
         display->addWidget(value, 0, Qt::AlignLeft);
-        temperatures->addWidget(sensor, 1);
+        tiles.addWidget(tile, 1);
         return value;
     };
-    cpuTemperature_ = addSensor(tr("CPU temperature"));
-    gpuTemperature_ = addSensor(tr("GPU temperature"));
+    auto *temperatures = new QHBoxLayout;
+    cpuTemperature_ = addTile(*temperatures, tr("CPU temperature"), "temperatureValue");
+    gpuTemperature_ = addTile(*temperatures, tr("GPU temperature"), "temperatureValue");
     thermal->addLayout(temperatures);
     auto *fanRow = new QHBoxLayout;
     for (std::size_t i = 0; i < fans_.size(); ++i) {
@@ -318,19 +320,23 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     thermal->addLayout(fanRow);
     panels_[static_cast<std::size_t>(OverviewPanel::Thermals)] = thermal->parentWidget();
 
-    graphicsLayout_ = panel();
-    graphicsLayout_->addWidget(label(tr("Graphics"), "panelTitle"));
+    auto *graphics = panel();
+    graphics->addWidget(label(tr("Graphics"), "panelTitle"));
     graphicsEmpty_ = label(tr("Waiting for GPU discovery"), "secondary");
-    graphicsLayout_->addWidget(graphicsEmpty_);
-    panels_[static_cast<std::size_t>(OverviewPanel::Graphics)] = graphicsLayout_->parentWidget();
+    graphics->addWidget(graphicsEmpty_);
+    graphicsDevices_ = new QGridLayout;
+    graphicsDevices_->setSpacing(8);
+    graphics->addLayout(graphicsDevices_, 1);
+    panels_[static_cast<std::size_t>(OverviewPanel::Graphics)] = graphics->parentWidget();
 
     auto *power = panel();
     powerShortcut_ = addPanelHeading(*power, tr("Power"), tr("Power profiles →"));
-    battery_ = reading(tr("Battery charge"));
-    profile_ = reading(tr("Power profile"));
+    auto *powerSummary = new QHBoxLayout;
+    battery_ = addTile(*powerSummary, tr("Battery charge"), "metricValue");
+    profile_ = addTile(*powerSummary, tr("Power profile"), "metricValue");
+    power->addLayout(powerSummary);
+    power->addStretch();
     conservation_ = reading(tr("Conservation"));
-    addRow(*power, tr("Battery charge"), battery_);
-    addRow(*power, tr("Power profile"), profile_);
     addRow(*power, tr("Conservation"), conservation_);
     conservationAction_ = new QPushButton(tr("Change conservation mode"));
     conservationAction_->setProperty("primaryAction", true);
@@ -396,6 +402,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
 
     graphicsEmpty_->setVisible(indicators.gpus.empty());
     graphicsEmpty_->setText(tr("No GPU telemetry devices detected"));
+    const bool gpuCountChanged = gpus_.size() != indicators.gpus.size();
     while (gpus_.size() > indicators.gpus.size()) {
         delete gpus_.back().container;
         gpus_.pop_back();
@@ -412,19 +419,18 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *heading = label(name, "reading");
             heading->setWordWrap(true);
             group->addWidget(heading);
-            auto *row = new QHBoxLayout;
-            row->setSpacing(14);
-            group->addLayout(row);
+            auto *metrics = new QBoxLayout(QBoxLayout::LeftToRight);
+            metrics->setSpacing(8);
+            group->addLayout(metrics, 1);
             auto *usage = new Gauge(tr("GPU usage"));
             auto *bars = new QVBoxLayout;
-            auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"));
-            auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"));
+            auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
+            auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"), true);
             bars->addWidget(clock);
             bars->addWidget(vram);
-            row->addWidget(usage, 1);
-            row->addLayout(bars, 2);
-            graphicsLayout_->addWidget(container);
-            gpus_.push_back({container, heading, usage, clock, vram});
+            metrics->addWidget(usage, 1);
+            metrics->addLayout(bars, 2);
+            gpus_.push_back({container, metrics, heading, usage, clock, vram});
         }
         auto &view = gpus_[i];
         view.name->setText(name);
@@ -432,6 +438,21 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         view.usage->setValue(gpu.runtime == "suspended" ? tr("Suspended") : format(gpu.usage, "%"), fraction(gpu.usage));
         view.clock->setValue(gpu.clockMHz);
         view.vram->setValue(gpu.vram);
+    }
+    if (gpuCountChanged)
+        arrangeGraphics();
+}
+
+void Dashboard::arrangeGraphics()
+{
+    const int columns = gpus_.size() > 1 ? 2 : 1;
+    graphicsDevices_->setColumnStretch(0, 1);
+    graphicsDevices_->setColumnStretch(1, columns == 2 ? 1 : 0);
+    for (std::size_t i = 0; i < gpus_.size(); ++i) {
+        auto &view = gpus_[i];
+        graphicsDevices_->removeWidget(view.container);
+        view.metrics->setDirection(columns == 2 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        graphicsDevices_->addWidget(view.container, int(i) / columns, int(i) % columns);
     }
 }
 
@@ -451,20 +472,15 @@ void Dashboard::resizeEvent(QResizeEvent *event)
 void Dashboard::arrangePanels(bool stacked)
 {
     stacked_ = stacked;
-    for (auto *column : panelColumns_) {
-        for (auto *panel : panels_)
-            column->removeWidget(panel);
-    }
-    const auto place = [&](OverviewPanel panel, bool right) {
-        auto *column = panelColumns_[right && !stacked ? 1 : 0];
-        column->insertWidget(column->count() - 1, panels_[static_cast<std::size_t>(panel)]);
-    };
-    panelsLayout_->setStretch(0, 4);
-    panelsLayout_->setStretch(1, stacked ? 0 : 5);
-    place(OverviewPanel::Processor, false);
-    place(OverviewPanel::Graphics, true);
-    place(OverviewPanel::Thermals, false);
-    place(OverviewPanel::Power, true);
+    for (auto *panel : panels_)
+        panelsLayout_->removeWidget(panel);
+    panelsLayout_->setColumnStretch(0, 1);
+    panelsLayout_->setColumnStretch(1, stacked ? 0 : 1);
+    constexpr std::array order{OverviewPanel::Processor, OverviewPanel::Graphics,
+                               OverviewPanel::Thermals, OverviewPanel::Power};
+    const int columns = stacked ? 1 : 2;
+    for (std::size_t i = 0; i < order.size(); ++i)
+        panelsLayout_->addWidget(panels_[static_cast<std::size_t>(order[i])], int(i) / columns, int(i) % columns);
 }
 
 void Dashboard::arrangeCoreCells()
@@ -532,9 +548,7 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QFrame#consoleSidebar, QListWidget#consoleNavigation { background: @base; }
         QFrame#consoleSidebar { border-right: 1px solid @mid; }
         QLabel#consoleBrand { font-size: 12pt; font-weight: 700; }
-        QFrame#consoleDevice { background: @alternate; border: 1px solid @mid; border-radius: 9px; }
-        QLabel#deviceName { font-weight: 600; }
-        QLabel#deviceSource, QLabel#telemetrySource { color: @status; }
+        QLabel#telemetrySource { color: @status; }
         QLabel#telemetrySource {
             background: @alternate;
             border: 1px solid @mid;
@@ -601,6 +615,10 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QPushButton#panelShortcut:hover { background: @alternate; }
         QPushButton#panelShortcut:focus { border-color: @accent; }
         QPushButton#panelShortcut:pressed { background: @button; }
+        QPushButton#historySeries { text-align: left; padding: 5px 8px; color: @muted; }
+        QPushButton#historySeries:checked { background: @alternate; color: @text; border-color: @edge; }
+        QPushButton#historySeries:hover { background: @button; }
+        QPushButton#historySeries:focus { border-color: @accent; }
 
         QPlainTextEdit, QComboBox, QSpinBox {
             background: @base;
@@ -619,11 +637,21 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QScrollBar::handle:hover { background: @edge; }
         QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
         QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-        QSlider::groove:horizontal { height: 4px; background: @mid; }
-        QSlider::sub-page:horizontal { background: @accent; }
-        QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: @accent; }
-        QSlider::handle:horizontal:disabled { background: @edge; }
-        QSlider:focus { outline: 1px solid @accent; }
+        QSlider:horizontal { min-height: 30px; }
+        QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: @mid; }
+        QSlider::sub-page:horizontal { border-radius: 3px; background: @accent; }
+        QSlider::handle:horizontal {
+            width: 16px;
+            margin: -6px 0;
+            border: 2px solid @accent;
+            border-radius: 9px;
+            background: @base;
+        }
+        QSlider::handle:horizontal:hover { background: @button; }
+        QSlider::handle:horizontal:pressed { background: @alternate; }
+        QSlider:focus::handle:horizontal { border-color: @text; }
+        QSlider::sub-page:horizontal:disabled { background: @edge; }
+        QSlider::handle:horizontal:disabled { border-color: @edge; background: @alternate; }
     )");
     const std::pair<const char *, QPalette::ColorRole> colors[]{
         {"@window", QPalette::Window}, {"@text", QPalette::Text}, {"@base", QPalette::Base},

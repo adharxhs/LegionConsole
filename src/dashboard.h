@@ -6,7 +6,7 @@
 
 class Gauge;
 class QGridLayout;
-class QHBoxLayout;
+class QBoxLayout;
 class QLabel;
 class QPushButton;
 class QResizeEvent;
@@ -33,9 +33,11 @@ protected:
 private:
     void arrangeCoreCells();
     void arrangePanels(bool stacked);
+    void arrangeGraphics();
 
     struct GpuView {
         QWidget *container;
+        QBoxLayout *metrics;
         QLabel *name;
         Gauge *usage;
         ReadingBar *clock;
@@ -43,8 +45,7 @@ private:
     };
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
-    QHBoxLayout *panelsLayout_;
-    std::array<QVBoxLayout *, 2> panelColumns_;
+    QGridLayout *panelsLayout_;
     bool stacked_ = false;
     Gauge *cpu_;
     Gauge *ram_;
@@ -52,7 +53,7 @@ private:
     QGridLayout *coresLayout_;
     std::vector<QLabel *> cores_;
     int coreColumns_ = 8;
-    QVBoxLayout *graphicsLayout_;
+    QGridLayout *graphicsDevices_;
     QLabel *graphicsEmpty_;
     std::vector<GpuView> gpus_;
     ReadingBar *clock_;

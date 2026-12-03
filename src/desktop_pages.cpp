@@ -7,12 +7,14 @@
 #include <QMap>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
 #include <QSpinBox>
 #include <QSlider>
+#include <QStyleOptionSlider>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -24,6 +26,35 @@ using legion::DesktopControl;
 using legion::DesktopOutcome;
 using legion::DesktopResult;
 using legion::DesktopLevel;
+
+class LevelSlider final : public QSlider {
+public:
+    LevelSlider() : QSlider(Qt::Horizontal)
+    {
+        setSingleStep(1);
+        setPageStep(10);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            QStyleOptionSlider option;
+            initStyleOption(&option);
+            const auto groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+            const auto handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+            if (!handle.contains(event->position().toPoint())) {
+                const int span = groove.width() - handle.width();
+                if (span > 0) {
+                    const int offset = qRound(event->position().x()) - groove.x() - handle.width() / 2;
+                    setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), std::clamp(offset, 0, span),
+                                                             span, option.upsideDown));
+                }
+            }
+        }
+        QSlider::mousePressEvent(event);
+    }
+};
 
 class LevelControl final : public QWidget {
 public:
@@ -49,7 +80,8 @@ public:
             value_ = new QSpinBox;
             value_->setAccessibleName(tr("%1 level").arg(title));
             value_->setSuffix("%");
-            slider_ = new QSlider(Qt::Horizontal);
+            value_->setAlignment(Qt::AlignRight);
+            slider_ = new LevelSlider;
             slider_->setAccessibleName(tr("%1 slider").arg(title));
             connect(value_, &QSpinBox::valueChanged, slider_, &QSlider::setValue);
             connect(slider_, &QSlider::valueChanged, value_, &QSpinBox::setValue);
@@ -61,11 +93,26 @@ public:
             mute_->setVisible(audio);
             refresh_ = new QPushButton(tr("Refresh"));
             refresh_->setAccessibleName(tr("Refresh %1").arg(title));
-            row->addWidget(slider_, 1);
+            low_ = new QLabel;
+            low_->setObjectName("secondary");
+            high_ = new QLabel;
+            high_->setObjectName("secondary");
+            high_->setAlignment(Qt::AlignRight);
+            auto *limits = new QHBoxLayout;
+            limits->addWidget(low_);
+            limits->addStretch();
+            limits->addWidget(high_);
+            auto *track = new QVBoxLayout;
+            track->setSpacing(0);
+            track->addWidget(slider_);
+            track->addLayout(limits);
+            row->addLayout(track, 1);
             row->addWidget(value_);
             row->addWidget(apply_);
             row->addWidget(mute_);
             row->addWidget(refresh_);
+            row->setAlignment(Qt::AlignTop);
+            connect(value_, &QSpinBox::valueChanged, this, [this] { updateControls(); });
             connect(refresh_, &QPushButton::clicked, this, [this] { run(DesktopAction::Read); });
             connect(apply_, &QPushButton::clicked, this, [this] { run(DesktopAction::SetLevel, value_->value()); });
             connect(mute_, &QPushButton::clicked, this, [this] {
@@ -108,7 +155,7 @@ private:
         } else {
             value_->setEnabled(ready);
             slider_->setEnabled(ready);
-            apply_->setEnabled(ready);
+            apply_->setEnabled(ready && value_->value() != last_->value);
             mute_->setEnabled(ready && last_->muted.has_value());
             refresh_->setEnabled(!busy_);
         }
@@ -190,6 +237,8 @@ private:
             confirmed_->setText(tr("Current: %1").arg(modeName(last_->value, last_->maximum)));
         } else if (last_) {
             slider_->setRange(last_->minimum, last_->maximum);
+            low_->setText(tr("%1%").arg(last_->minimum));
+            high_->setText(tr("%1%").arg(last_->maximum));
             value_->setRange(last_->minimum, last_->maximum);
             value_->setValue(std::clamp(last_->value, last_->minimum, last_->maximum));
             if (last_->muted) {
@@ -204,6 +253,10 @@ private:
                 mute_->setText(*last_->muted ? tr("Unmute") : tr("Mute"));
         } else {
             confirmed_->setText(tr("Unavailable"));
+            if (slider_) {
+                low_->clear();
+                high_->clear();
+            }
         }
         switch (result.outcome) {
         case DesktopOutcome::Unavailable: status_->setText(unavailable_); break;
@@ -222,6 +275,8 @@ private:
     QLabel *status_;
     QSpinBox *value_ = nullptr;
     QSlider *slider_ = nullptr;
+    QLabel *low_ = nullptr;
+    QLabel *high_ = nullptr;
     QPushButton *apply_ = nullptr;
     QPushButton *mute_ = nullptr;
     QPushButton *refresh_ = nullptr;

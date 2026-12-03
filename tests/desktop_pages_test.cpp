@@ -6,6 +6,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSlider>
 #include <QSpinBox>
 #include <QComboBox>
 #include <QtTest>
@@ -34,6 +35,7 @@ private slots:
         console.addPage(audio, "Audio", {});
         console.addPage(display, "Display", {});
         console.addPage(network, "Network", {});
+        console.resize(1024, 700);
         console.show();
 
         auto *navigation = console.findChild<QListWidget *>();
@@ -61,6 +63,20 @@ private slots:
         QVERIFY(!audio->isVisible());
         auto *modes = display->findChild<QPlainTextEdit *>();
         QVERIFY(modes && modes->toPlainText().contains("144 Hz (current)"));
+
+        auto *brightness = display->findChild<QSlider *>();
+        auto *brightnessValue = display->findChild<QSpinBox *>();
+        auto *apply = control(display, "Apply Screen brightness level");
+        QVERIFY(brightness && brightnessValue && apply);
+        QCOMPARE(brightnessValue->value(), 55);
+        QVERIFY(!apply->isEnabled());
+        QTest::mouseClick(brightness, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(brightness->width() * 3 / 4, brightness->height() / 2));
+        QVERIFY(brightness->value() >= 73 && brightness->value() <= 80);
+        QCOMPARE(brightnessValue->value(), brightness->value());
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        QVERIFY(!apply->isEnabled());
 
         auto *high = control(display, "Keyboard backlight: High");
         auto *low = control(display, "Keyboard backlight: Low");

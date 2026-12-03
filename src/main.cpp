@@ -210,9 +210,6 @@ int main(int argc, char **argv)
     auto *dashboard = new Dashboard(source);
     auto *navigation = new ConsoleNavigation;
     window.setCentralWidget(navigation);
-    navigation->setDeviceContext(simulated ? QObject::tr("Simulated device")
-                                           : readIdentity(QStringLiteral("product_version")),
-                                 source);
     navigation->addPage(dashboard, QObject::tr("Overview"), "overview", false);
     auto *powerPage = new QScrollArea;
     powerPage->setWidgetResizable(true);
