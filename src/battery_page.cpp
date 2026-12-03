@@ -82,7 +82,8 @@ void BatteryPage::updateReadings(const legion::Snapshot &snapshot, const legion:
         status,
         numeric(snapshot[legion::Battery], "%"),
         numeric(snapshot[legion::BatteryPower], " W"),
-        numeric(snapshot[legion::BatteryTemperature], " °C"),
+        snapshot[legion::BatteryTemperature].status == legion::Status::Unsupported
+            ? tr("Sensor not exposed") : numeric(snapshot[legion::BatteryTemperature], " °C"),
         numeric(battery.healthPercent, "%"),
         numeric(battery.energyWh, " Wh"),
         numeric(battery.fullEnergyWh, " Wh"),

@@ -52,6 +52,26 @@ void visitEntries(const fs::path &directory, Visit visit)
     }
 }
 
+Reading batteryTemperature(const fs::path &battery)
+{
+    Reading result{Status::Unsupported};
+    const auto sample = [&](const fs::path &input, double divisor) {
+        if (const auto value = read<double>(input); value && std::isfinite(*value)) {
+            result = {Status::Available, *value / divisor};
+        } else {
+            std::error_code error;
+            if (fs::exists(input, error) || error)
+                result = {Status::Missing};
+        }
+    };
+    sample(battery / "temp", 10);
+    visitEntries(battery, [&](const fs::path &entry) {
+        if (result.status != Status::Available && entry.filename().string().starts_with("hwmon"))
+            sample(entry / "temp1_input", 1000);
+    });
+    return result;
+}
+
 }
 
 LinuxTelemetry::LinuxTelemetry(fs::path root) : root_(std::move(root))
@@ -165,8 +185,7 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             if (voltage && current && *voltage > 0 && std::isfinite(*voltage * *current))
                 readings[BatteryPower] = {Status::Available, std::abs(*voltage * *current) / 1e12};
         }
-        if (const auto temperature = read<double>(battery / "temp"); temperature && std::isfinite(*temperature))
-            readings[BatteryTemperature] = {Status::Available, *temperature / 10};
+        readings[BatteryTemperature] = batteryTemperature(battery);
 
         if (indicators) {
             auto &details = indicators->battery;

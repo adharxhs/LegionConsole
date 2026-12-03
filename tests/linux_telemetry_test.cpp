@@ -35,6 +35,7 @@ private slots:
         QCOMPARE(first[legion::CpuUsage].status, legion::Status::Missing);
         QCOMPARE(first[legion::Battery].status, legion::Status::Available);
         QCOMPARE(first[legion::Battery].value, 0.0);
+        QCOMPARE(first[legion::BatteryTemperature].status, legion::Status::Unsupported);
         QCOMPARE(first[legion::FanSpeed].value, 1600.0);
         QCOMPARE(first[legion::SecondFanSpeed].value, 2100.0);
         QCOMPARE(first[legion::ThirdFanSpeed].status, legion::Status::Unsupported);
@@ -98,6 +99,11 @@ private slots:
         QCOMPARE(first[BatteryPower].status, Status::Available);
         QCOMPARE(first[BatteryPower].value, 0.0);
         QCOMPARE(first[BatteryTemperature].value, 31.5);
+        write("sys/class/power_supply/BAT1/hwmon4/temp1_input", "32750\n");
+        QVERIFY(QFile::remove(root.filePath("sys/class/power_supply/BAT1/temp")));
+        const auto batteryHwmon = backend.sample()[BatteryTemperature];
+        QCOMPARE(batteryHwmon.status, Status::Available);
+        QCOMPARE(batteryHwmon.value, 32.75);
         QCOMPARE(indicators.battery.externalPower, std::optional(true));
         QCOMPARE(indicators.battery.status, "Not charging");
         QCOMPARE(indicators.battery.energyWh, std::optional(30.0));
