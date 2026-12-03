@@ -205,16 +205,23 @@ int main(int argc, char **argv)
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
 
-    auto *dashboard = new Dashboard(simulated
-        ? QObject::tr("Simulation · %1").arg(mode)
-        : QObject::tr("Live telemetry"));
+    const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode)
+                                  : QObject::tr("Live telemetry");
+    auto *dashboard = new Dashboard(source);
     auto *navigation = new ConsoleNavigation;
     window.setCentralWidget(navigation);
-    navigation->addPage(dashboard, QObject::tr("Overview"), "view-dashboard");
+    navigation->setDeviceContext(simulated ? QObject::tr("Simulated device")
+                                           : readIdentity(QStringLiteral("product_version")),
+                                 source);
+    navigation->addPage(dashboard, QObject::tr("Overview"), "view-dashboard", false);
     auto *performance = new PerformancePage(navigation);
-    navigation->addPage(performance, QObject::tr("Power"), "preferences-system-power-management");
+    const auto powerIndex = navigation->addPage(performance, QObject::tr("Power"), "preferences-system-power-management");
     auto *fans = new FanPage(simulated, navigation);
-    navigation->addPage(fans, QObject::tr("Fans"), "preferences-system-performance");
+    const auto fansIndex = navigation->addPage(fans, QObject::tr("Fans"), "preferences-system-performance");
+    QObject::connect(dashboard->powerShortcut(), &QPushButton::clicked, navigation,
+                     [navigation, powerIndex] { navigation->showPage(powerIndex); });
+    QObject::connect(dashboard->fansShortcut(), &QPushButton::clicked, navigation,
+                     [navigation, fansIndex] { navigation->showPage(fansIndex); });
     auto *batteryPage = new BatteryPage(navigation);
     navigation->addPage(batteryPage, QObject::tr("Battery"), "battery");
     navigation->addPage(makeLightingPage(simulated), QObject::tr("Lighting"), "input-keyboard");
@@ -240,8 +247,15 @@ int main(int argc, char **argv)
     });
     navigation->addPage(diagnosticPage, QObject::tr("Diagnostics"), "utilities-system-monitor");
     auto *preferences = new QWidget(navigation);
-    auto *preferenceLayout = new QFormLayout(preferences);
+    auto *preferenceLayout = new QVBoxLayout(preferences);
     preferenceLayout->setContentsMargins(24, 20, 24, 24);
+    auto *settingsCard = new QFrame;
+    settingsCard->setObjectName("panel");
+    auto *settingsForm = new QFormLayout(settingsCard);
+    settingsForm->setContentsMargins(16, 14, 16, 14);
+    settingsForm->setVerticalSpacing(12);
+    preferenceLayout->addWidget(settingsCard);
+    preferenceLayout->addStretch();
     auto *appearance = new QComboBox;
     appearance->addItem(QObject::tr("Follow system"), int(ConsoleAppearance::System));
     appearance->addItem(QObject::tr("Light"), int(ConsoleAppearance::Light));
@@ -250,7 +264,7 @@ int main(int argc, char **argv)
     const int appearanceIndex = appearance->findData(savedAppearance);
     appearance->setCurrentIndex(appearanceIndex < 0 ? appearance->findData(int(ConsoleAppearance::Dark))
                                                    : appearanceIndex);
-    preferenceLayout->addRow(QObject::tr("Appearance"), appearance);
+    settingsForm->addRow(QObject::tr("Appearance"), appearance);
     const auto applyAppearance = [&] {
         applyConsoleTheme(window, static_cast<ConsoleAppearance>(appearance->currentData().toInt()));
     };
@@ -286,7 +300,7 @@ int main(int argc, char **argv)
         });
         panelLayout->addWidget(visible);
     }
-    preferenceLayout->addRow(QObject::tr("Overview panels"), panelOptions);
+    settingsForm->addRow(QObject::tr("Overview panels"), panelOptions);
     navigation->addPage(preferences, QObject::tr("Settings"), "preferences-system");
     legion::LinuxTelemetry linuxTelemetry;
     unsigned tick = 0;

@@ -22,6 +22,8 @@ public:
     void updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators);
     void updatePower(const QString &profile, const QString &conservation);
     QPushButton *conservationButton() const;
+    QPushButton *fansShortcut() const { return fansShortcut_; }
+    QPushButton *powerShortcut() const { return powerShortcut_; }
     void showConservationResult(const QString &text);
     void setPanelVisible(OverviewPanel panel, bool visible);
 
@@ -61,6 +63,8 @@ private:
     QLabel *profile_;
     QLabel *conservation_;
     QPushButton *conservationAction_;
+    QPushButton *fansShortcut_;
+    QPushButton *powerShortcut_;
     QLabel *conservationResult_;
 };
 

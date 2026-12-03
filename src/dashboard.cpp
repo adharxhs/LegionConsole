@@ -51,6 +51,18 @@ void addRow(QVBoxLayout &panel, const QString &name, QLabel *value)
     panel.addLayout(row);
 }
 
+QPushButton *addPanelHeading(QVBoxLayout &panel, const QString &title, const QString &action)
+{
+    auto *row = new QHBoxLayout;
+    row->addWidget(label(title, "panelTitle"));
+    row->addStretch();
+    auto *shortcut = new QPushButton(action);
+    shortcut->setObjectName("panelShortcut");
+    row->addWidget(shortcut);
+    panel.addLayout(row);
+    return shortcut;
+}
+
 QString format(legion::Reading value, const QString &unit)
 {
     using enum legion::Status;
@@ -244,9 +256,9 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     scroll->setWidget(content);
 
     auto *header = new QHBoxLayout;
-    header->addWidget(label(tr("System monitor"), "heading"));
+    header->addWidget(label(tr("System Overview"), "heading"));
     header->addStretch();
-    header->addWidget(label(source, "secondary"));
+    header->addWidget(label(source, "telemetrySource"));
     layout->addLayout(header);
 
     panelsLayout_ = new QHBoxLayout;
@@ -278,7 +290,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = compute->parentWidget();
 
     auto *thermal = panel();
-    thermal->addWidget(label(tr("Thermals"), "panelTitle"));
+    fansShortcut_ = addPanelHeading(*thermal, tr("Thermals"), tr("Fan curve →"));
     auto *temperatures = new QHBoxLayout;
     const auto addSensor = [temperatures](const QString &name) {
         auto *sensor = new QFrame;
@@ -312,7 +324,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     panels_[static_cast<std::size_t>(OverviewPanel::Graphics)] = graphicsLayout_->parentWidget();
 
     auto *power = panel();
-    power->addWidget(label(tr("Power"), "panelTitle"));
+    powerShortcut_ = addPanelHeading(*power, tr("Power"), tr("Power profiles →"));
     battery_ = reading(tr("Battery charge"));
     profile_ = reading(tr("Power profile"));
     conservation_ = reading(tr("Conservation"));
@@ -499,53 +511,70 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
     const auto color = [light](const char *day, const char *night) {
         return QColor(light ? day : night);
     };
-    palette.setColor(QPalette::Window, color("#f1efe9", "#191918"));
-    palette.setColor(QPalette::WindowText, color("#272620", "#f1eee6"));
-    palette.setColor(QPalette::Base, color("#fcfaf5", "#20201f"));
-    palette.setColor(QPalette::AlternateBase, color("#eae6dc", "#292927"));
+    palette.setColor(QPalette::Window, color("#eef3f9", "#101216"));
+    palette.setColor(QPalette::WindowText, color("#17263a", "#e7edf5"));
+    palette.setColor(QPalette::Base, color("#ffffff", "#151a21"));
+    palette.setColor(QPalette::AlternateBase, color("#f1f5fa", "#1c222b"));
     palette.setColor(QPalette::Text, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Button, color("#e9e4d8", "#30302c"));
+    palette.setColor(QPalette::Button, color("#e0eaf6", "#252d38"));
     palette.setColor(QPalette::ButtonText, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Highlight, color("#835507", "#e4ae5c"));
-    palette.setColor(QPalette::HighlightedText, color("#ffffff", "#1c1810"));
-    palette.setColor(QPalette::Mid, color("#c8c1b4", "#44433e"));
-    palette.setColor(QPalette::Shadow, color("#a39b8c", "#68665c"));
-    palette.setColor(QPalette::PlaceholderText, color("#625b4e", "#b8b2a5"));
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, color("#777267", "#8e8a80"));
+    palette.setColor(QPalette::Highlight, color("#2059bd", "#3b82f6"));
+    palette.setColor(QPalette::HighlightedText, color("#ffffff", "#081223"));
+    palette.setColor(QPalette::Link, color("#0b7067", "#2dd4bf"));
+    palette.setColor(QPalette::Mid, color("#cbd7e6", "#2b3441"));
+    palette.setColor(QPalette::Shadow, color("#75869b", "#65758b"));
+    palette.setColor(QPalette::PlaceholderText, color("#52647c", "#94a3b8"));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, color("#596c84", "#8896a9"));
     QString style = QStringLiteral(R"(
         QWidget { color: @text; }
         QMainWindow, QScrollArea > QWidget > QWidget { background: @window; }
         QFrame#consoleSidebar, QListWidget#consoleNavigation { background: @base; }
         QFrame#consoleSidebar { border-right: 1px solid @mid; }
-        QLabel#consoleBrand { font-size: 13pt; font-weight: 700; padding-left: 8px; }
-        QListWidget#consoleNavigation { outline: 0; }
-        QListWidget#consoleNavigation::item {
-            padding: 0 8px;
-            border: 1px solid transparent;
-            border-left: 3px solid transparent;
+        QLabel#consoleMark {
+            background: @accent;
+            color: @highlightedText;
+            border-radius: 8px;
+            font-weight: 700;
         }
-        QListWidget#consoleNavigation::item:hover:!selected { background: @alternate; }
-        QListWidget#consoleNavigation::item:selected {
-            color: @accent;
+        QLabel#consoleBrand { font-size: 12pt; font-weight: 700; }
+        QFrame#consoleDevice { background: @alternate; border: 1px solid @mid; border-radius: 9px; }
+        QLabel#deviceName { font-weight: 600; }
+        QLabel#deviceSource, QLabel#telemetrySource { color: @status; }
+        QLabel#telemetrySource {
             background: @alternate;
-            border-left-color: @accent;
+            border: 1px solid @mid;
+            border-radius: 8px;
+            padding: 4px 9px;
         }
-        QListWidget#consoleNavigation::item:focus { border-bottom-color: @edge; }
+        QListWidget#consoleNavigation { outline: 0; color: @muted; }
+        QListWidget#consoleNavigation::item {
+            padding: 0 10px;
+            margin-bottom: 3px;
+            border: 1px solid transparent;
+            border-radius: 8px;
+        }
+        QListWidget#consoleNavigation::item:hover:!selected { background: @button; color: @text; }
+        QListWidget#consoleNavigation::item:selected {
+            color: @highlightedText;
+            background: @accent;
+        }
+        QListWidget#consoleNavigation::item:focus { border: 1px solid @text; }
 
-        QFrame#panel { background: @base; border: 1px solid @mid; border-radius: 4px; }
-        QLabel#heading { font-size: 21pt; font-weight: 700; }
-        QLabel#panelTitle { font-size: 13pt; font-weight: 700; }
+        QFrame#panel { background: @base; border: 1px solid @mid; border-radius: 12px; }
+        QLabel#heading, QLabel#pageHeading { font-size: 21pt; font-weight: 700; }
+        QLabel#pageHeading { padding: 18px 24px 0; }
+        QLabel#panelTitle { font-size: 13pt; font-weight: 600; }
         QLabel#secondary { color: @muted; }
         QLabel#reading { font-weight: 600; }
         QLabel#metricValue { font-size: 13pt; font-weight: 700; }
         QLabel#temperatureValue { font-size: 16pt; font-weight: 700; }
-        QFrame#telemetryTile { background: @alternate; border-radius: 6px; }
+        QFrame#telemetryTile { background: @alternate; border-radius: 8px; }
 
         QPushButton {
-            background: @alternate;
+            background: @base;
             color: @text;
-            border: 1px solid transparent;
-            border-radius: 6px;
+            border: 1px solid @mid;
+            border-radius: 8px;
             min-height: 18px;
             padding: 7px 14px;
             font-weight: 600;
@@ -557,21 +586,44 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
             background: @accent;
             color: @highlightedText;
         }
-        QPushButton[primaryAction="true"]:hover { border-color: @highlightedText; }
-        QPushButton[primaryAction="true"]:focus { border: 1px solid @highlightedText; }
-        QPushButton[primaryAction="true"]:pressed { border-color: @edge; }
+        QPushButton[primaryAction="true"]:hover, QPushButton[modeControl="true"]:checked:enabled:hover {
+            background: @accentHover;
+        }
+        QPushButton[primaryAction="true"]:focus, QPushButton[modeControl="true"]:checked:enabled:focus {
+            border-color: @text;
+        }
+        QPushButton[primaryAction="true"]:pressed, QPushButton[modeControl="true"]:checked:enabled:pressed {
+            background: @accentPressed;
+        }
         QPushButton:disabled { background: @base; color: @disabled; border-color: @mid; }
+        QPushButton#panelShortcut {
+            background: transparent;
+            color: @accentText;
+            border-color: transparent;
+            border-radius: 4px;
+            padding: 0 4px;
+        }
+        QPushButton#panelShortcut:hover { background: @alternate; }
+        QPushButton#panelShortcut:focus { border-color: @accent; }
+        QPushButton#panelShortcut:pressed { background: @button; }
 
         QPlainTextEdit, QComboBox, QSpinBox {
             background: @base;
             color: @text;
             border: 1px solid @mid;
-            border-radius: 2px;
+            border-radius: 7px;
             padding: 6px 9px;
         }
         QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
-        QProgressBar { border: 0; background: @mid; }
-        QProgressBar::chunk { background: @accent; }
+        QProgressBar { border: 0; background: @mid; border-radius: 3px; }
+        QProgressBar::chunk { background: @accent; border-radius: 3px; }
+        QScrollBar { background: @window; border: 0; }
+        QScrollBar:vertical { width: 10px; }
+        QScrollBar:horizontal { height: 10px; }
+        QScrollBar::handle { background: @mid; border-radius: 4px; min-height: 24px; min-width: 24px; }
+        QScrollBar::handle:hover { background: @edge; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QSlider::groove:horizontal { height: 4px; background: @mid; }
         QSlider::sub-page:horizontal { background: @accent; }
         QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: @accent; }
@@ -582,10 +634,14 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         {"@window", QPalette::Window}, {"@text", QPalette::Text}, {"@base", QPalette::Base},
         {"@alternate", QPalette::AlternateBase}, {"@button", QPalette::Button}, {"@mid", QPalette::Mid},
         {"@edge", QPalette::Shadow}, {"@muted", QPalette::PlaceholderText},
-        {"@highlightedText", QPalette::HighlightedText}, {"@accent", QPalette::Highlight}
+        {"@highlightedText", QPalette::HighlightedText}, {"@status", QPalette::Link},
     };
     for (const auto &[token, role] : colors)
         style.replace(QLatin1String(token), palette.color(role).name());
+    style.replace(QStringLiteral("@accentHover"), color("#1b50aa", "#629bfa").name());
+    style.replace(QStringLiteral("@accentPressed"), color("#18458f", "#5488db").name());
+    style.replace(QStringLiteral("@accentText"), color("#2059bd", "#79afff").name());
+    style.replace(QStringLiteral("@accent"), palette.color(QPalette::Highlight).name());
     style.replace(QStringLiteral("@disabled"), palette.color(QPalette::Disabled, QPalette::ButtonText).name());
     window.setStyleSheet(style);
     window.setPalette(palette);

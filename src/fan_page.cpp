@@ -2,6 +2,7 @@
 
 #include <QComboBox>
 #include <QFormLayout>
+#include <QFrame>
 #include <QLabel>
 #include <QPainter>
 #include <QSignalBlocker>
@@ -60,7 +61,7 @@ protected:
         painter.drawText(QPointF(area.left(), area.bottom() + 19), tr("%1 °C").arg(low));
         painter.drawText(QRectF(0, area.bottom(), width(), 25), Qt::AlignRight | Qt::AlignVCenter, tr("%1 °C").arg(high));
         const bool dark = palette.color(QPalette::Window).lightness() < 128;
-        const std::array colors{QColor(dark ? "#e4ae5c" : "#835507"), QColor(dark ? "#a4bcec" : "#3c5790")};
+        const std::array colors{QColor(dark ? "#60a5fa" : "#2059bd"), QColor(dark ? "#2dd4bf" : "#0b7067")};
         for (std::size_t fan = 0; fan < colors.size(); ++fan) {
             painter.setPen(QPen(colors[fan], 2));
             std::optional<QPointF> prior;
@@ -93,22 +94,34 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 20, 24, 24);
+    layout->setSpacing(14);
+    auto *curveCard = new QFrame;
+    curveCard->setObjectName("panel");
+    auto *curveLayout = new QVBoxLayout(curveCard);
+    curveLayout->setContentsMargins(16, 14, 16, 14);
     auto *title = new QLabel(tr("Fan curve"));
     title->setObjectName("panelTitle");
-    layout->addWidget(title);
+    curveLayout->addWidget(title);
     status_ = new QLabel(tr("Reading fan curve…"));
     status_->setObjectName("secondary");
     status_->setWordWrap(true);
-    layout->addWidget(status_);
+    curveLayout->addWidget(status_);
 
     preview_ = new FanPreview;
-    layout->addWidget(preview_, 1);
+    curveLayout->addWidget(preview_, 1);
     preview_->hide();
+    layout->addWidget(curveCard, 1);
 
-    auto *pointDetails = new QWidget;
-    auto *form = new QFormLayout(pointDetails);
-    form->setContentsMargins(0, 8, 0, 0);
+    auto *pointDetails = new QFrame;
+    pointDetails->setObjectName("panel");
+    auto *pointLayout = new QVBoxLayout(pointDetails);
+    pointLayout->setContentsMargins(16, 14, 16, 14);
+    auto *pointTitle = new QLabel(tr("Curve point details"));
+    pointTitle->setObjectName("panelTitle");
+    pointLayout->addWidget(pointTitle);
+    auto *form = new QFormLayout;
     form->setVerticalSpacing(9);
+    pointLayout->addLayout(form);
     points_ = new QComboBox;
     points_->setAccessibleName(tr("Curve point"));
     form->addRow(tr("Curve point"), points_);
@@ -184,7 +197,7 @@ void FanPage::showCurve(const std::vector<legion::FanCurvePoint> &points)
                                : tr("PWM duty · RPM calibration unavailable");
     const auto source = simulated_ ? tr("Simulated curve") : tr("Active hardware curve");
     status_->setText(points.empty() ? tr("The driver did not report a complete active fan curve.")
-                                    : tr("%1 · %2 · Fan 1 amber · Fan 2 blue").arg(source, scale));
+                                    : tr("%1 · %2 · Fan 1 blue · Fan 2 teal").arg(source, scale));
     preview_->setPoints(points, top);
     preview_->setVisible(!points.empty());
     points_->parentWidget()->setVisible(!points.empty());
