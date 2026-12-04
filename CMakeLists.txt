@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(legion_telemetry src/telemetry.cpp src/linux_telemetry.cpp src/fan_curve.cpp)
+add_library(legion_telemetry src/telemetry.cpp src/linux_telemetry.cpp src/fan_curve.cpp src/system_monitor.cpp)
 target_include_directories(legion_telemetry PUBLIC src)
 
 include(CTest)
@@ -17,6 +17,9 @@ if(BUILD_TESTING)
     add_executable(telemetry_test tests/telemetry_test.cpp)
     target_link_libraries(telemetry_test PRIVATE legion_telemetry)
     add_test(NAME telemetry_simulator COMMAND telemetry_test)
+    add_executable(system_monitor_test tests/system_monitor_test.cpp)
+    target_link_libraries(system_monitor_test PRIVATE legion_telemetry)
+    add_test(NAME system_monitor COMMAND system_monitor_test)
 endif()
 
 option(LEGION_BUILD_GUI "Build the Qt desktop application" ON)
