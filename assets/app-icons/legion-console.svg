@@ -1,17 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#1c1a33"/>
-      <stop offset="1" stop-color="#0e1020"/>
+    <linearGradient id="tile" x2="100%" y2="100%">
+      <stop stop-color="#1c1b30"/>
+      <stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+    <linearGradient id="red" x2="100%" y2="100%">
+      <stop stop-color="#ff4a4f"/>
+      <stop offset="1" stop-color="#ed172d"/>
+    </linearGradient>
+    <linearGradient id="violet" x2="100%" y2="100%">
+      <stop stop-color="#bb55ff"/>
+      <stop offset="1" stop-color="#8e32e3"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="100%" y2="100%">
+      <stop stop-color="#3d9aff"/>
+      <stop offset="1" stop-color="#2264ce"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="124" height="124" rx="25" fill="url(#plate)"/>
-  <g fill="none" stroke-linecap="round" stroke-width="6">
-    <path d="M17 58 A48 48 0 0 1 58 17" stroke="#368dff"/>
-    <path d="M70 17 A48 48 0 0 1 111 58" stroke="#ad5af7"/>
-    <path d="M111 70 A48 48 0 0 1 70 111" stroke="#ff4358"/>
-    <path d="M58 111 A48 48 0 0 1 17 70" stroke="#dae5ff"/>
-  </g>
-  <path fill="#f4f6ff" d="M60 26h19L55 40ZM53 45l24-14-16 43-22 8Zm-15 41 22-8-1 4h27L74 97H34Zm52-4h7l-9 15h-9Z"/>
-  <path d="m70 58 6 5-6 5" fill="none" stroke="#f4f6ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  <rect x="3" y="3" width="122" height="122" rx="25" fill="url(#tile)" stroke="#343349"/>
+  <path fill="url(#red)" d="M58 19H83L74 42 42 61Z"/>
+  <path fill="#f1f3ff" d="M40 66 72 47 59 82 30 92Z"/>
+  <path fill="url(#violet)" d="M29 96 57 86 55 91H68L45 110H23Z"/>
+  <path fill="url(#blue)" d="M74 91H105L94 110H51Z"/>
+  <path d="m72 63 8 6-8 6" fill="none" stroke="#f1f3ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5"/>
 </svg>
