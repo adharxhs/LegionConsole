@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
 #include <QtConcurrentRun>
@@ -107,8 +108,17 @@ public:
         status_->hide();
         layout->addRow(status_);
         connect(toggle_, &QPushButton::clicked, this, [this] {
-            if (last_)
-                run(!last_->wifi);
+            if (!last_)
+                return;
+            if (!last_->wifi) {
+                run(true);
+                return;
+            }
+            const auto choice = QMessageBox::question(this, tr("Turn off Wi-Fi?"),
+                tr("Turning off Wi-Fi disconnects wireless networks and may interrupt downloads or remote sessions."),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (choice == QMessageBox::Yes && last_ && last_->wifi)
+                run(false);
         });
         connect(refresh_, &QPushButton::clicked, this, [this] { run(std::nullopt); });
         connect(&watcher_, &QFutureWatcherBase::finished, this, [this] { finish(watcher_.result()); });

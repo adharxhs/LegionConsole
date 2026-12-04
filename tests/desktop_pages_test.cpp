@@ -55,6 +55,8 @@ private slots:
             }
             return nullptr;
         };
+        QVERIFY(!control(audio, "Apply Default output level"));
+        QVERIFY(!control(audio, "Apply Default microphone level"));
         auto *toggle = control(audio, "Toggle Default microphone mute");
         QVERIFY(toggle && toggle->isEnabled());
         toggle->click();
@@ -123,18 +125,21 @@ private slots:
         for (auto *button : network->findChildren<QPushButton *>()) {
             if (button->text() == "Turn Wi-Fi off") {
                 bool confirmedOff = false;
-                QTimer::singleShot(0, [&] {
-                    if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
-                        dialog->button(QMessageBox::Cancel)->click();
-                });
-                button->click();
-                QCOMPARE(button->text(), "Turn Wi-Fi off");
-                QTimer::singleShot(0, [&] {
+                QTimer reply;
+                reply.setSingleShot(true);
+                auto response = QMessageBox::Cancel;
+                connect(&reply, &QTimer::timeout, this, [&] {
                     if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                        confirmedOff = true;
-                        dialog->button(QMessageBox::Yes)->click();
+                        if (response == QMessageBox::Yes)
+                            confirmedOff = true;
+                        dialog->button(response)->click();
                     }
                 });
+                reply.start(0);
+                button->click();
+                QCOMPARE(button->text(), "Turn Wi-Fi off");
+                response = QMessageBox::Yes;
+                reply.start(0);
                 button->click();
                 QVERIFY(confirmedOff);
                 QCOMPARE(button->text(), "Turn Wi-Fi on");

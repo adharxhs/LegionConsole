@@ -8,17 +8,21 @@
 #include <QMap>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSlider>
 #include <QStyleOptionSlider>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -41,25 +45,58 @@ public:
 protected:
     void mousePressEvent(QMouseEvent *event) override
     {
-        if (event->button() == Qt::LeftButton) {
-            QStyleOptionSlider option;
-            initStyleOption(&option);
-            const auto groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
-            const auto handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
-            if (!handle.contains(event->position().toPoint())) {
-                const int span = groove.width() - handle.width();
-                if (span > 0) {
-                    const int offset = qRound(event->position().x()) - groove.x() - handle.width() / 2;
-                    setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), std::clamp(offset, 0, span),
-                                                             span, option.upsideDown));
-                    setFocus(Qt::MouseFocusReason);
-                    event->accept();
-                    return;
-                }
-            }
+        QStyleOptionSlider option;
+        initStyleOption(&option);
+        const auto handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+        if (event->button() == Qt::LeftButton && !handle.contains(event->position().toPoint())) {
+            draggingFromTrack_ = true;
+            setFocus(Qt::MouseFocusReason);
+            setSliderDown(true);
+            moveToTrackPosition(event->position());
+            event->accept();
+            return;
         }
         QSlider::mousePressEvent(event);
     }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (draggingFromTrack_) {
+            moveToTrackPosition(event->position());
+            event->accept();
+            return;
+        }
+        QSlider::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (draggingFromTrack_ && event->button() == Qt::LeftButton) {
+            moveToTrackPosition(event->position());
+            draggingFromTrack_ = false;
+            setSliderDown(false);
+            event->accept();
+            return;
+        }
+        QSlider::mouseReleaseEvent(event);
+    }
+
+private:
+    void moveToTrackPosition(const QPointF &position)
+    {
+        QStyleOptionSlider option;
+        initStyleOption(&option);
+        const auto groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+        const auto handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+        const int span = groove.width() - handle.width();
+        if (span <= 0)
+            return;
+        const int offset = qRound(position.x()) - groove.x() - handle.width() / 2;
+        setSliderPosition(QStyle::sliderValueFromPosition(minimum(), maximum(), std::clamp(offset, 0, span),
+                                                         span, option.upsideDown));
+    }
+
+    bool draggingFromTrack_ = false;
 };
 
 class LevelControl final : public QWidget {
@@ -87,15 +124,32 @@ public:
             value_->setAccessibleName(tr("%1 level").arg(title));
             value_->setSuffix("%");
             value_->setMinimumWidth(72);
-            value_->setToolTip(tr("Enter an exact percentage"));
+            value_->setKeyboardTracking(false);
+            value_->setToolTip(tr("Enter an exact percentage and press Enter"));
             value_->setAlignment(Qt::AlignRight);
             slider_ = new LevelSlider;
             slider_->setAccessibleName(tr("%1 slider").arg(title));
+            levelCommit_.setSingleShot(true);
+            levelCommit_.setInterval(160);
+            connect(&levelCommit_, &QTimer::timeout, this, &LevelControl::commitQueuedLevel);
             connect(value_, &QSpinBox::valueChanged, slider_, &QSlider::setValue);
-            connect(slider_, &QSlider::valueChanged, value_, &QSpinBox::setValue);
-            apply_ = new QPushButton(tr("Apply"));
-            apply_->setProperty("primaryAction", true);
-            apply_->setAccessibleName(tr("Apply %1 level").arg(title));
+            connect(slider_, &QSlider::valueChanged, this, [this](int level) {
+                const QSignalBlocker block(value_);
+                value_->setValue(level);
+                if (!slider_->isSliderDown() && last_) {
+                    queuedLevel_ = level;
+                    levelCommit_.start();
+                }
+            });
+            connect(slider_, &QSlider::sliderPressed, this, [this] {
+                levelCommit_.stop();
+                queuedLevel_.reset();
+            });
+            connect(slider_, &QSlider::sliderReleased, this, [this] {
+                levelCommit_.stop();
+                queuedLevel_ = slider_->value();
+                commitQueuedLevel();
+            });
             mute_ = new QPushButton(tr("Mute"));
             mute_->setAccessibleName(tr("Toggle %1 mute").arg(title));
             mute_->setVisible(audio);
@@ -117,9 +171,7 @@ public:
             row->addLayout(track, 1);
             row->addWidget(value_);
             row->setAlignment(Qt::AlignTop);
-            connect(value_, &QSpinBox::valueChanged, this, [this] { updateControls(); });
             connect(refresh_, &QPushButton::clicked, this, [this] { run(DesktopAction::Read); });
-            connect(apply_, &QPushButton::clicked, this, [this] { run(DesktopAction::SetLevel, value_->value()); });
             connect(mute_, &QPushButton::clicked, this, [this] {
                 if (last_ && last_->muted)
                     run(DesktopAction::SetMuted, !*last_->muted);
@@ -128,7 +180,6 @@ public:
         layout->addLayout(row);
         if (!modes_) {
             auto *actions = new QHBoxLayout;
-            actions->addWidget(apply_);
             actions->addWidget(mute_);
             actions->addStretch();
             actions->addWidget(refresh_);
@@ -166,11 +217,10 @@ private:
                 it.value()->setChecked(last_ && last_->value == it.key());
             }
         } else {
-            value_->setEnabled(ready);
-            slider_->setEnabled(ready);
-            slider_->setAccessibleDescription(ready ? tr("Current selection %1%. Use arrow keys for 1% increments.").arg(value_->value())
-                                                    : tr("Level unavailable"));
-            apply_->setEnabled(ready && value_->value() != last_->value);
+            value_->setEnabled(last_.has_value());
+            slider_->setEnabled(last_.has_value());
+            slider_->setAccessibleDescription(last_
+                ? tr("Use arrow keys to adjust the level in 1% increments.") : tr("Level unavailable"));
             mute_->setEnabled(ready && last_->muted.has_value());
             refresh_->setEnabled(!busy_);
         }
@@ -209,9 +259,21 @@ private:
             modes_->addWidget(button);
             modeButtons_.insert(value, button);
             connect(button, &QPushButton::clicked, this, [this, value] {
-                run(DesktopAction::SetLevel, value);
+                if (last_ && last_->value != value)
+                    run(DesktopAction::SetLevel, value);
+                else
+                    updateControls();
             });
         }
+    }
+
+    void commitQueuedLevel()
+    {
+        if (busy_ || !queuedLevel_)
+            return;
+        const auto request = std::exchange(queuedLevel_, std::nullopt);
+        if (last_ && *request != last_->value && *request >= last_->minimum && *request <= last_->maximum)
+            run(DesktopAction::SetLevel, *request);
     }
 
     void run(DesktopAction action, int value = 0)
@@ -219,6 +281,7 @@ private:
         if (busy_)
             return;
         busy_ = true;
+        status_->setText(action == DesktopAction::Read ? tr("Reading current settings…") : tr("Confirming change…"));
         updateControls();
         if (simulated_) {
             if (!simulatedLevel_) {
@@ -247,15 +310,28 @@ private:
     {
         busy_ = false;
         last_ = result.level;
+        if (queuedLevel_ && (!last_ || *queuedLevel_ < last_->minimum || *queuedLevel_ > last_->maximum))
+            queuedLevel_.reset();
         if (last_ && modes_) {
             showModes(*last_);
             confirmed_->setText(tr("Current: %1").arg(modeName(last_->value, last_->maximum)));
         } else if (last_) {
-            slider_->setRange(last_->minimum, last_->maximum);
+            const QSignalBlocker blockSlider(slider_);
+            const QSignalBlocker blockValue(value_);
+            const auto *editor = value_->findChild<QLineEdit *>();
+            const bool editing = editor && editor->hasFocus() && editor->isModified();
+            const bool preserveDraft = queuedLevel_ || slider_->isSliderDown() || editing;
+            if (slider_->minimum() != last_->minimum || slider_->maximum() != last_->maximum) {
+                slider_->setRange(last_->minimum, last_->maximum);
+                value_->setRange(last_->minimum, last_->maximum);
+            }
             low_->setText(tr("%1%").arg(last_->minimum));
             high_->setText(tr("%1%").arg(last_->maximum));
-            value_->setRange(last_->minimum, last_->maximum);
-            value_->setValue(std::clamp(last_->value, last_->minimum, last_->maximum));
+            if (!preserveDraft) {
+                const int level = std::clamp(last_->value, last_->minimum, last_->maximum);
+                slider_->setValue(level);
+                value_->setValue(level);
+            }
             if (last_->muted) {
                 confirmed_->setText(tr("Current: %1% · %2")
                     .arg(last_->value).arg(*last_->muted ? tr("Muted") : tr("Unmuted")));
@@ -281,6 +357,9 @@ private:
         case DesktopOutcome::Unconfirmed: status_->setText(tr("The change could not be confirmed")); break;
         }
         updateControls();
+        // A request that arrived during readback is still the user's latest selection.
+        if (queuedLevel_ && !levelCommit_.isActive())
+            levelCommit_.start();
     }
 
     DesktopControl device_;
@@ -292,13 +371,14 @@ private:
     QSlider *slider_ = nullptr;
     QLabel *low_ = nullptr;
     QLabel *high_ = nullptr;
-    QPushButton *apply_ = nullptr;
     QPushButton *mute_ = nullptr;
     QPushButton *refresh_ = nullptr;
     QHBoxLayout *modes_ = nullptr;
     QMap<int, QPushButton *> modeButtons_;
     int modeMaximum_ = 0;
     bool busy_ = false;
+    QTimer levelCommit_;
+    std::optional<int> queuedLevel_;
     std::optional<DesktopLevel> simulatedLevel_;
     std::optional<DesktopLevel> last_;
     QFutureWatcher<DesktopResult> watcher_;
