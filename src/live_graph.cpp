@@ -1,0 +1,354 @@
+#include "live_graph.h"
+#include "graph_style.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QFrame>
+#include <QGridLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr qint64 retention = 300000;
+constexpr qint64 maxGap = 4000;
+
+QLabel *plainLabel(const QString &text, const char *name)
+{
+    auto *label = new QLabel(text);
+    label->setObjectName(name);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    return label;
+}
+}
+
+void LiveHistory::record(qint64 time, const Readings &readings)
+{
+    // A wall clock correction must not leave a series out of time order.
+    if (latest_ > time)
+        data_.clear();
+    for (const auto &[key, value] : readings) {
+        auto &points = data_[key];
+        const auto cleaned = value && std::isfinite(*value) ? value : legion::Value{};
+        if (!points.empty() && points.back().time == time)
+            points.back().value = cleaned;
+        else
+            points.push_back({time, cleaned});
+    }
+    for (auto it = data_.begin(); it != data_.end();) {
+        auto &points = it->second;
+        while (!points.empty() && (points.front().time < time - retention || points.size() > 360))
+            points.pop_front();
+        it = points.empty() ? data_.erase(it) : std::next(it);
+    }
+    latest_ = time;
+}
+
+const LiveHistory::Points &LiveHistory::points(const QString &key) const
+{
+    static const Points empty;
+    const auto it = data_.find(key);
+    return it == data_.end() ? empty : it->second;
+}
+
+QString displayMetric(legion::Value value, const QString &unit)
+{
+    if (!value)
+        return QObject::tr("Unavailable");
+    return QString::number(*value, 'f', unit == "%" || unit == "MHz" || unit == "dBm" ? 0 : 1)
+        + (unit == "%" || unit.isEmpty() ? QString() : QStringLiteral(" ")) + unit;
+}
+
+QString displayCapacity(std::optional<legion::Capacity> capacity, const QString &unit)
+{
+    return capacity ? QObject::tr("%1 / %2").arg(displayMetric(capacity->used, {}), displayMetric(capacity->total, unit))
+                    : QObject::tr("Unavailable");
+}
+
+legion::Value availableValue(legion::Reading reading)
+{
+    return reading.status == legion::Status::Available ? legion::Value{reading.value} : legion::Value{};
+}
+
+legion::Value percentOf(std::optional<legion::Capacity> capacity)
+{
+    return capacity && capacity->total > 0 ? legion::Value{100 * capacity->used / capacity->total} : legion::Value{};
+}
+
+class LivePlot final : public QWidget {
+public:
+    LivePlot(LiveGraph &graph, double minimumCeiling, bool compact)
+        : QWidget(&graph), graph_(graph), minimumCeiling_(minimumCeiling)
+    {
+        setObjectName("livePlot");
+        setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setMinimumHeight(compact ? 98 : 130);
+        setAccessibleDescription(tr("Use Left and Right to inspect readings. Escape returns to the current reading."));
+    }
+
+    qint64 start() const { return graph_.history_.latestTime() - graph_.range_->currentData().toLongLong(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto colors = window()->palette();
+        const auto area = plotArea();
+        if (hasFocus()) {
+            painter.setPen(colors.color(QPalette::Highlight));
+            painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 5, 5);
+        }
+        if (area.width() < 1 || area.height() < 1)
+            return;
+
+        const auto end = graph_.history_.latestTime();
+        qint64 first = end;
+        double maximum = minimumCeiling_, minimum = 0;
+        bool measured = false;
+        for (const auto &key : graph_.keys_) {
+            for (const auto &point : graph_.history_.points(key)) {
+                if (point.time < start())
+                    continue;
+                first = std::min(first, point.time);
+                if (!point.value)
+                    continue;
+                measured = true;
+                maximum = std::max(maximum, *point.value);
+                minimum = std::min(minimum, *point.value);
+            }
+        }
+        const auto beginning = std::max(start(), std::min(first - 1500, end - 10000));
+        if (maximum == minimum)
+            maximum = minimum + 1;
+        const auto position = [&](qint64 time, double value) {
+            return QPointF(area.left() + area.width() * (time - beginning) / double(end - beginning),
+                           area.bottom() - area.height() * (value - minimum) / (maximum - minimum));
+        };
+        xStart_ = beginning;
+        for (int tick = 0; tick <= 2; ++tick) {
+            const auto value = minimum + (maximum - minimum) * tick / 2;
+            const auto y = position(end, value).y();
+            painter.setPen(colors.color(QPalette::Mid));
+            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            painter.setPen(colors.color(QPalette::Text));
+            painter.drawText(QRectF(2, y - 9, area.left() - 9, 18), Qt::AlignRight | Qt::AlignVCenter,
+                             QString::number(value, 'g', 3));
+            const auto time = beginning + (end - beginning) * tick / 2;
+            const auto x = position(time, 0).x();
+            painter.setPen(colors.color(QPalette::Mid));
+            painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            painter.setPen(colors.color(QPalette::Text));
+            if (tick != 1 || area.width() > 200)
+                painter.drawText(QRectF(x - 31, area.bottom() + 4, 62, 19), Qt::AlignCenter,
+                                 tick == 2 ? tr("Now") : QDateTime::fromMSecsSinceEpoch(time).toString("HH:mm:ss"));
+        }
+        if (!measured) {
+            painter.drawText(area.adjusted(4, 0, -4, 0), Qt::AlignCenter | Qt::TextWordWrap,
+                             end ? tr("No readings in range") : tr("Waiting for the first sample…"));
+            return;
+        }
+        painter.setClipRect(area.adjusted(-3, -3, 3, 3));
+        for (qsizetype index = 0; index < graph_.keys_.size(); ++index) {
+            const auto &points = graph_.history_.points(graph_.keys_[index]);
+            const auto pen = telemetrySeriesPen(colors, index);
+            painter.setPen(pen);
+            QPainterPath trace;
+            std::optional<qint64> previous;
+            for (const auto &point : points) {
+                if (point.time < beginning || !point.value) {
+                    previous.reset();
+                    continue;
+                }
+                const auto at = position(point.time, *point.value);
+                if (previous && point.time - *previous <= maxGap) {
+                    trace.lineTo(at);
+                } else {
+                    trace.moveTo(at);
+                    painter.drawEllipse(at, 1.5, 1.5);
+                }
+                previous = point.time;
+            }
+            painter.drawPath(trace);
+        }
+        if (graph_.hovered_) {
+            const auto x = position(*graph_.hovered_, 0).x();
+            painter.setPen(QPen(colors.color(QPalette::Text), 1, Qt::DashLine));
+            painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        const auto area = plotArea();
+        if (!area.contains(event->position()) || graph_.keys_.isEmpty()) {
+            inspect({});
+            return;
+        }
+        const auto ideal = xStart_ + qRound64((event->position().x() - area.left()) / area.width()
+                                             * (graph_.history_.latestTime() - xStart_));
+        const auto &data = graph_.history_.points(graph_.keys_.front());
+        auto point = std::ranges::lower_bound(data, ideal, {}, &LiveHistory::Point::time);
+        if (point != data.begin() && (point == data.end() || ideal - std::prev(point)->time < point->time - ideal))
+            --point;
+        inspect(point != data.end() ? std::optional{point->time} : std::nullopt);
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        inspect({});
+        QWidget::leaveEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            inspect({});
+            return;
+        }
+        if (graph_.keys_.isEmpty() || (event->key() != Qt::Key_Left && event->key() != Qt::Key_Right)) {
+            QWidget::keyPressEvent(event);
+            return;
+        }
+        const auto &data = graph_.history_.points(graph_.keys_.front());
+        if (data.empty())
+            return;
+        auto point = std::ranges::lower_bound(data, graph_.hovered_.value_or(data.back().time), {},
+                                              &LiveHistory::Point::time);
+        if (event->key() == Qt::Key_Left && point != data.begin())
+            --point;
+        if (event->key() == Qt::Key_Right && point != data.end() && std::next(point) != data.end())
+            ++point;
+        if (point != data.end() && point->time >= start())
+            inspect(point->time);
+    }
+
+private:
+    QRectF plotArea() const { return QRectF(rect()).adjusted(48, 12, -34, -25); }
+    void inspect(std::optional<qint64> time)
+    {
+        if (graph_.hovered_ == time)
+            return;
+        graph_.hovered_ = time;
+        graph_.updateLegend();
+        update();
+    }
+    LiveGraph &graph_;
+    double minimumCeiling_;
+    qint64 xStart_ = 0;
+};
+
+LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vector<Series> series,
+                     double minimumCeiling, bool compact)
+    : history_(history), series_(std::move(series))
+{
+    setAccessibleName(title);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(5);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(plainLabel(title, "panelTitle"), 1);
+    range_ = new QComboBox;
+    range_->setAccessibleName(tr("%1 time range").arg(title));
+    range_->addItem(tr("30 s"), 30000);
+    range_->addItem(tr("1 min"), 60000);
+    range_->addItem(tr("5 min"), 300000);
+    range_->setCurrentIndex(1);
+    heading->addWidget(range_);
+    layout->addLayout(heading);
+    if (compact) {
+        headline_ = plainLabel(QStringLiteral("—"), "monitorHeadline");
+        layout->addWidget(headline_);
+    }
+    plot_ = new LivePlot(*this, minimumCeiling, compact);
+    plot_->setAccessibleName(title);
+    layout->addWidget(plot_);
+    auto *legend = new QGridLayout;
+    legend->setHorizontalSpacing(6);
+    legend->setVerticalSpacing(3);
+    legend->setColumnStretch(1, 1);
+    for (std::size_t i = 0; i < series_.size(); ++i) {
+        auto *swatch = new QLabel;
+        swatch->setFixedSize(24, 12);
+        swatches_.push_back(swatch);
+        legend->addWidget(swatch, int(i), 0);
+        auto *entry = plainLabel({}, "graphLegend");
+        legends_.push_back(entry);
+        legend->addWidget(entry, int(i), 1);
+    }
+    layout->addLayout(legend);
+    time_ = plainLabel({}, "secondary");
+    layout->addWidget(time_);
+    connect(range_, &QComboBox::currentIndexChanged, this, [this] {
+        hovered_.reset();
+        refresh();
+    });
+    updateLegend();
+}
+
+void LiveGraph::setKeys(QStringList keys)
+{
+    if (keys_ == keys)
+        return;
+    keys_ = std::move(keys);
+    hovered_.reset();
+    refresh();
+}
+
+void LiveGraph::refresh()
+{
+    if (hovered_ && *hovered_ < plot_->start())
+        hovered_.reset();
+    if (isVisible()) {
+        updateLegend();
+        plot_->update();
+    }
+}
+
+void LiveGraph::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    updateLegend();
+    plot_->update();
+}
+
+void LiveGraph::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && plot_)
+        refresh();
+}
+
+void LiveGraph::updateLegend()
+{
+    const auto latest = history_.latestTime();
+    const auto when = hovered_.value_or(latest);
+    time_->setText(!when ? tr("Waiting for data") : (hovered_ ? tr("Sample at %1") : tr("Latest sample at %1"))
+                       .arg(QDateTime::fromMSecsSinceEpoch(when).toString("HH:mm:ss")));
+    for (std::size_t i = 0; i < series_.size(); ++i) {
+        const auto &points = history_.points(keys_.value(qsizetype(i)));
+        const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
+        const auto value = point != points.end() && point->time == when ? point->value : legion::Value{};
+        legends_[i]->setText(tr("%1  ·  %2").arg(series_[i].name, displayMetric(value, series_[i].unit)));
+        QPixmap swatch(24, 12);
+        swatch.fill(Qt::transparent);
+        QPainter painter(&swatch);
+        painter.setPen(telemetrySeriesPen(window()->palette(), i));
+        painter.drawLine(0, 6, 24, 6);
+        painter.end();
+        swatches_[i]->setPixmap(swatch);
+        if (headline_ && i == 0) {
+            const auto current = !points.empty() && points.back().time == latest ? points.back().value : legion::Value{};
+            headline_->setText(current ? displayMetric(current, series_[i].unit) : QStringLiteral("—"));
+            headline_->setAccessibleDescription(displayMetric(current, series_[i].unit));
+        }
+    }
+}

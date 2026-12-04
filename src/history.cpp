@@ -1,4 +1,5 @@
 #include "history.h"
+#include "graph_style.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -44,18 +45,15 @@ struct Series {
     legion::Metric metric;
     const char *label;
     Scale scale;
-    Qt::PenStyle style;
-    const char *darkColor;
-    const char *lightColor;
 };
 
 constexpr std::array series{
-    Series{legion::CpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "CPU usage"), Usage, Qt::SolidLine, "#60a5fa", "#416786"},
-    Series{legion::CpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "CPU temperature"), Temperature, Qt::DashLine, "#fbbf61", "#8d592f"},
-    Series{legion::PrimaryGpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "GPU usage"), Usage, Qt::DotLine, "#32d9b9", "#367267"},
-    Series{legion::GpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "GPU temperature"), Temperature, Qt::DashDotLine, "#ff82a7", "#97546a"},
-    Series{legion::FanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 1"), Speed, Qt::DashDotDotLine, "#c1a4fd", "#705e8c"},
-    Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed, Qt::CustomDashLine, "#a7d96b", "#61703f"},
+    Series{legion::CpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "CPU usage"), Usage},
+    Series{legion::CpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "CPU temperature"), Temperature},
+    Series{legion::PrimaryGpuUsage, QT_TRANSLATE_NOOP("HistoryPage", "GPU usage"), Usage},
+    Series{legion::GpuTemperature, QT_TRANSLATE_NOOP("HistoryPage", "GPU temperature"), Temperature},
+    Series{legion::FanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 1"), Speed},
+    Series{legion::SecondFanSpeed, QT_TRANSLATE_NOOP("HistoryPage", "Fan 2"), Speed},
 };
 
 using SeriesButtons = std::array<QPushButton *, series.size()>;
@@ -297,12 +295,7 @@ private:
 
     QPen seriesPen(std::size_t index) const
     {
-        const auto &item = series[index];
-        const bool dark = window()->palette().color(QPalette::Window).lightness() < 128;
-        QPen pen(QColor(dark ? item.darkColor : item.lightColor), 2, item.style, Qt::FlatCap);
-        if (item.style == Qt::CustomDashLine)
-            pen.setDashPattern({7, 2, 2, 2});
-        return pen;
+        return telemetrySeriesPen(window()->palette(), index);
     }
 
     std::size_t closest(qint64 time) const
