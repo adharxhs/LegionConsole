@@ -404,7 +404,7 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
         button->setChecked(true);
         button->setIconSize(QSize(26, 14));
         buttons[i] = button;
-        legend->addWidget(button, int(i % 2), int(i / 2));
+        legend->addWidget(button, int(i / 2), int(i % 2));
     }
     cardLayout->addLayout(legend);
     chart_ = new HistoryChart(database_, *range_, *timestamp, buttons);

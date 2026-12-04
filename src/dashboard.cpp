@@ -2,6 +2,7 @@
 #include "live_graph.h"
 
 #include <QFrame>
+#include <QComboBox>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
@@ -237,10 +238,18 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     scroll->setWidget(content);
 
     auto *header = new QHBoxLayout;
-    header->addWidget(label(tr("System Overview"), "heading"));
-    header->addStretch();
+    auto *titleStack = new QVBoxLayout;
+    auto *title = label(tr("System Overview"), "heading");
+    title->setWordWrap(true);
+    titleStack->addWidget(title);
     if (!source.isEmpty())
-        header->addWidget(label(source, "telemetrySource"));
+        titleStack->addWidget(label(source, "telemetrySource"), 0, Qt::AlignLeft);
+    header->addLayout(titleStack, 1);
+    auto *range = new QComboBox;
+    range->setAccessibleName(tr("Overview graph time range"));
+    range->addItems({tr("30 s"), tr("1 min"), tr("5 min")});
+    range->setCurrentIndex(1);
+    header->addWidget(range, 0, Qt::AlignTop);
     layout->addLayout(header);
 
     panelsLayout_ = new QGridLayout;
@@ -259,7 +268,15 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     auto *ramCard = panel();
     ram_ = new LiveGraph(history, tr("RAM usage"), {{tr("Used RAM"), "%"}}, 100, true);
     ram_->setKeys({"ram/percent"});
+    connect(range, &QComboBox::currentIndexChanged, this, [this](int index) {
+        cpu_->setTimeRangeIndex(index);
+        ram_->setTimeRangeIndex(index);
+    });
     ramCard->addWidget(ram_);
+    ramAmount_ = label({}, "secondary");
+    ramAmount_->setWordWrap(true);
+    ramCard->addWidget(ramAmount_);
+    cpuCard->addStretch();
     resourceGraphs_->addWidget(ramCard->parentWidget(), 1);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
@@ -322,13 +339,14 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     conservationResult_->hide();
     power->addWidget(conservationResult_);
     panels_[static_cast<std::size_t>(OverviewPanel::Power)] = power->parentWidget();
-    arrangePanels(false);
+    arrangePanels(2);
     layout->addStretch();
 }
 
 void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
 {
     using enum legion::Status;
+    ramAmount_->setText(displayCapacity(indicators.ramGiB, tr("GiB")));
     setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
     setTemperature(*gpuTemperature_, indicators.gpuTemperature);
     battery_->setText(format(snapshot[legion::Battery], "%"));
@@ -390,7 +408,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
 
 void Dashboard::arrangeGraphics()
 {
-    const int columns = gpus_.size() > 1 && width() >= 940 ? 2 : 1;
+    const int columns = gpus_.size() > 1 && (panelColumns_ == 3 ? width() >= 1100 : width() >= 915) ? 2 : 1;
     graphicsDevices_->setColumnStretch(0, 1);
     graphicsDevices_->setColumnStretch(1, columns == 2 ? 1 : 0);
     for (std::size_t i = 0; i < gpus_.size(); ++i) {
@@ -403,26 +421,26 @@ void Dashboard::arrangeGraphics()
 void Dashboard::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    const bool stacked = event->size().width() < 650;
-    if (stacked != stacked_)
-        arrangePanels(stacked);
-    resourceGraphs_->setDirection(event->size().width() < 580 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    if ((event->oldSize().width() < 940) != (event->size().width() < 940))
+    const int columns = event->size().width() >= 1120 ? 3 : event->size().width() >= 660 ? 2 : 1;
+    if (columns != panelColumns_)
+        arrangePanels(columns);
+    resourceGraphs_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if (event->size().width() != event->oldSize().width())
         arrangeGraphics();
 }
 
-void Dashboard::arrangePanels(bool stacked)
+void Dashboard::arrangePanels(int columns)
 {
-    stacked_ = stacked;
+    panelColumns_ = columns;
     for (auto *panel : panels_)
         panelsLayout_->removeWidget(panel);
-    panelsLayout_->setColumnStretch(0, 1);
-    panelsLayout_->setColumnStretch(1, stacked ? 0 : 1);
+    for (int column = 0; column < 3; ++column)
+        panelsLayout_->setColumnStretch(column, column < columns ? 1 : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
-    panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0, 1, stacked ? 1 : 2);
-    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), 1, 0);
-    panelsLayout_->addWidget(widget(OverviewPanel::Graphics), stacked ? 2 : 1, stacked ? 0 : 1);
-    panelsLayout_->addWidget(widget(OverviewPanel::Power), stacked ? 3 : 2, 0);
+    panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0, 1, columns);
+    const std::array cards{OverviewPanel::Thermals, OverviewPanel::Graphics, OverviewPanel::Power};
+    for (int i = 0; i < int(cards.size()); ++i)
+        panelsLayout_->addWidget(widget(cards[i]), 1 + i / columns, i % columns);
 }
 
 void Dashboard::refreshGraphs()

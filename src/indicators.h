@@ -25,6 +25,8 @@ struct GpuIndicators {
     Reading temperature{Status::Missing};
     Reading watts{Status::Missing};
     std::optional<Capacity> sharedMemory;
+    std::optional<double> currentClockMHz;
+    bool packagePower = false;
 };
 
 struct BatteryIndicators {

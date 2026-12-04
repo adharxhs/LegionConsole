@@ -83,7 +83,7 @@ ProcessPage::ProcessPage(const LiveHistory &history, bool simulated) : simulated
     table_->setHeaderLabels({tr("Name"), tr("PID"), tr("User"), tr("CPU"), tr("RAM"), tr("Disk I/O"), tr("GPU")});
     table_->headerItem()->setToolTip(Cpu, tr("100% represents one fully occupied logical CPU"));
     table_->headerItem()->setToolTip(Disk, tr("Combined read and write throughput"));
-    table_->headerItem()->setToolTip(Gpu, tr("Busiest reported DRM engine for this process"));
+    table_->headerItem()->setToolTip(Gpu, tr("Peak reported DRM engine or NVIDIA compute utilization"));
     table_->setRootIsDecorated(false);
     table_->setUniformRowHeights(true);
     table_->setAlternatingRowColors(true);

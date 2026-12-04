@@ -3,7 +3,6 @@
 #include "telemetry.h"
 
 #include <array>
-#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <filesystem>
@@ -53,6 +52,7 @@ struct NetworkSample {
     std::string key, name, state;
     bool wireless = false;
     Value download, upload, linkMbps, signalDbm, signalPercent;
+    std::string connection;
 };
 
 struct DriveSample {
@@ -83,7 +83,7 @@ public:
 private:
     using Counters = std::array<Counter, 5>;
     std::filesystem::path root_;
-    std::chrono::steady_clock::time_point last_;
+    double lastSeconds_ = 0;
     std::map<std::string, Counters> previous_;
     std::map<unsigned, std::string> usernames_;
 };

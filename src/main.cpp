@@ -3,6 +3,7 @@
 #include "console_navigation.h"
 #include "desktop_pages.h"
 #include "monitor_pages.h"
+#include "network_page.h"
 #include "process_page.h"
 #include "control/charging.h"
 #include "control/charging_bus.h"
@@ -210,6 +211,7 @@ int main(int argc, char **argv)
     LiveHistory monitorHistory;
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
+    window.setMinimumSize(650, 480);
 
     const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode) : QString();
     auto *dashboard = new Dashboard(source, monitorHistory);
@@ -381,7 +383,8 @@ int main(int argc, char **argv)
             const bool readPower = std::exchange(refreshPower, false);
             const bool simulatedMode = simulatedConservation;
             const auto revision = powerRevision;
-            watcher.setFuture(QtConcurrent::run([&, readPower, simulatedMode, revision] {
+            const bool processGpu = processes->isVisible();
+            watcher.setFuture(QtConcurrent::run([&, readPower, simulatedMode, revision, processGpu] {
                 const auto currentTick = tick++;
                 DashboardSample sample;
                 sample.powerRevision = revision;
@@ -392,8 +395,9 @@ int main(int argc, char **argv)
                     sample.system = legion::simulateSystem(currentTick, scenario);
                 } else {
                     sample.system = systemMonitor.sample();
+                    sampleWifiMetadata(sample.system);
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
-                    legion::sampleActiveNvidia(sample.indicators);
+                    legion::sampleActiveNvidia(sample.indicators, processGpu ? &sample.system.processes : nullptr);
                 }
                 legion::samplePrimaryGpu(sample.telemetry, sample.indicators);
                 if (readPower || currentTick % 10 == 0)

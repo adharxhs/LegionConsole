@@ -24,6 +24,20 @@ private slots:
         QCOMPARE(gpu.watts.status, Status::Missing);
     }
 
+    void keepsUnsupportedNvidiaProcessReadingsMissing()
+    {
+        const auto values = legion::parseNvidiaProcessUsage(
+            "# gpu pid type sm mem enc dec command\n"
+            "0 431 G 0 12 - - window\n"
+            "0 432 C - - - - unavailable\n"
+            "1 434 C 87 2 0 0 worker\n"
+            "0 434 C 13 2 0 0 worker\n"
+            "1 437 C 102 2 0 0 invalid");
+        QCOMPARE(values.size(), 2u);
+        QCOMPARE(values.at(431), 0.0);
+        QCOMPARE(values.at(434), 87.0);
+    }
+
     void parsesVolumeWithoutConfusingMuteOrZero()
     {
         using legion::parseWirePlumberVolume;

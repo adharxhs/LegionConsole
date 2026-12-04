@@ -48,6 +48,7 @@ ConsoleNavigation::ConsoleNavigation(QWidget *parent) : QWidget(parent)
     layout->addWidget(sidebar);
 
     pages_ = new QStackedWidget;
+    pages_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     layout->addWidget(pages_, 1);
     connect(navigation_, &QListWidget::currentRowChanged, pages_, &QStackedWidget::setCurrentIndex);
 }

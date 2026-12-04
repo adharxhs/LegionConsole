@@ -34,7 +34,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void arrangePanels(bool stacked);
+    void arrangePanels(int columns);
     void arrangeGraphics();
 
     struct GpuView {
@@ -46,10 +46,11 @@ private:
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     QGridLayout *panelsLayout_;
-    bool stacked_ = false;
+    int panelColumns_ = 2;
     QBoxLayout *resourceGraphs_;
     LiveGraph *cpu_;
     LiveGraph *ram_;
+    QLabel *ramAmount_;
     std::array<Gauge *, 3> fans_;
     QGridLayout *graphicsDevices_;
     QLabel *graphicsEmpty_;

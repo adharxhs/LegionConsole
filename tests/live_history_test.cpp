@@ -38,6 +38,16 @@ private slots:
         QCOMPARE(graph.findChild<QComboBox *>()->count(), 3);
     }
 
+    void breaksTheLineWhenADeviceDisappears()
+    {
+        LiveHistory history;
+        history.record(1000, {{QStringLiteral("device"), 4}});
+        history.record(2000, {});
+        history.record(3000, {{QStringLiteral("device"), 9}});
+        QCOMPARE(history.points("device").size(), 3u);
+        QVERIFY(!history.points("device")[1].value);
+    }
+
     void expiresInactiveSeries()
     {
         LiveHistory history;

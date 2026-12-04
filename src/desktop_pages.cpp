@@ -31,6 +31,8 @@ class LevelSlider final : public QSlider {
 public:
     LevelSlider() : QSlider(Qt::Horizontal)
     {
+        setFocusPolicy(Qt::StrongFocus);
+        setToolTip(tr("Arrow keys adjust by 1%; Page Up and Page Down adjust by 10%."));
         setSingleStep(1);
         setPageStep(10);
     }
@@ -49,6 +51,9 @@ protected:
                     const int offset = qRound(event->position().x()) - groove.x() - handle.width() / 2;
                     setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), std::clamp(offset, 0, span),
                                                              span, option.upsideDown));
+                    setFocus(Qt::MouseFocusReason);
+                    event->accept();
+                    return;
                 }
             }
         }
@@ -80,6 +85,8 @@ public:
             value_ = new QSpinBox;
             value_->setAccessibleName(tr("%1 level").arg(title));
             value_->setSuffix("%");
+            value_->setMinimumWidth(72);
+            value_->setToolTip(tr("Enter an exact percentage"));
             value_->setAlignment(Qt::AlignRight);
             slider_ = new LevelSlider;
             slider_->setAccessibleName(tr("%1 slider").arg(title));
@@ -108,9 +115,6 @@ public:
             track->addLayout(limits);
             row->addLayout(track, 1);
             row->addWidget(value_);
-            row->addWidget(apply_);
-            row->addWidget(mute_);
-            row->addWidget(refresh_);
             row->setAlignment(Qt::AlignTop);
             connect(value_, &QSpinBox::valueChanged, this, [this] { updateControls(); });
             connect(refresh_, &QPushButton::clicked, this, [this] { run(DesktopAction::Read); });
@@ -121,6 +125,14 @@ public:
             });
         }
         layout->addLayout(row);
+        if (!modes_) {
+            auto *actions = new QHBoxLayout;
+            actions->addWidget(apply_);
+            actions->addWidget(mute_);
+            actions->addStretch();
+            actions->addWidget(refresh_);
+            layout->addLayout(actions);
+        }
         status_ = new QLabel;
         status_->setWordWrap(true);
         layout->addWidget(status_);
@@ -155,6 +167,8 @@ private:
         } else {
             value_->setEnabled(ready);
             slider_->setEnabled(ready);
+            slider_->setAccessibleDescription(ready ? tr("Current selection %1%. Use arrow keys for 1% increments.").arg(value_->value())
+                                                    : tr("Level unavailable"));
             apply_->setEnabled(ready && value_->value() != last_->value);
             mute_->setEnabled(ready && last_->muted.has_value());
             refresh_->setEnabled(!busy_);

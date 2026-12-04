@@ -3,9 +3,11 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QDBusReply>
 #include <QDBusVariant>
 #include <QFormLayout>
+#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QPushButton>
@@ -80,7 +82,8 @@ public:
     {
         auto *layout = new QFormLayout(this);
         layout->setContentsMargins(24, 20, 24, 24);
-        layout->setVerticalSpacing(12);
+        layout->setVerticalSpacing(7);
+        layout->setLabelAlignment(Qt::AlignLeft);
         connection_ = new QLabel(tr("Waiting for data"));
         connection_->setTextFormat(Qt::PlainText);
         internet_ = new QLabel(tr("Waiting for data"));
@@ -93,6 +96,7 @@ public:
         toggle_->setEnabled(false);
         refresh_ = new QPushButton(tr("Refresh"));
         auto *row = new QHBoxLayout;
+        row->setSpacing(8);
         row->addWidget(toggle_);
         row->addWidget(refresh_);
         row->addStretch();
@@ -100,6 +104,7 @@ public:
 
         status_ = new QLabel;
         status_->setWordWrap(true);
+        status_->hide();
         layout->addRow(status_);
         connect(toggle_, &QPushButton::clicked, this, [this] {
             if (last_)
@@ -165,6 +170,7 @@ private:
         case Rejected: status_->setText(tr("NetworkManager rejected the change")); break;
         case Unconfirmed: status_->setText(tr("The Wi-Fi radio state could not be confirmed")); break;
         }
+        status_->setVisible(!status_->text().isEmpty());
     }
 
     bool simulated_;
@@ -184,4 +190,48 @@ private:
 QWidget *makeNetworkPage(bool simulated)
 {
     return new NetworkPage(simulated);
+}
+
+void sampleWifiMetadata(legion::SystemSample &system)
+{
+    const auto bus = QDBusConnection::systemBus();
+    if (!bus.isConnected())
+        return;
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    constexpr int budget = 280;
+    const auto remaining = [&] { return qMax(1, budget - int(elapsed.elapsed())); };
+    const auto attributes = [&](const QString &path, const QString &interface) {
+        auto query = QDBusMessage::createMethodCall(name, path, properties, "GetAll");
+        query.setArguments({interface});
+        const QDBusReply<QVariantMap> reply = bus.call(query, QDBus::Block, remaining());
+        return reply.isValid() ? reply.value() : QVariantMap{};
+    };
+
+    for (auto &device : system.networks) {
+        if (elapsed.elapsed() >= budget)
+            break;
+        if (!device.wireless || device.state == "down")
+            continue;
+        auto find = QDBusMessage::createMethodCall(name, object, name, "GetDeviceByIpIface");
+        find.setArguments({QString::fromStdString(device.name)});
+        const QDBusReply<QDBusObjectPath> path = bus.call(find, QDBus::Block, remaining());
+        if (!path.isValid() || elapsed.elapsed() >= budget)
+            continue;
+        const auto wireless = attributes(path.value().path(), QStringLiteral("org.freedesktop.NetworkManager.Device.Wireless"));
+        const auto bitrate = wireless.value("Bitrate").toUInt();
+        if (bitrate > 0)
+            device.linkMbps = bitrate / 1000.0;
+        const auto point = wireless.value("ActiveAccessPoint").value<QDBusObjectPath>().path();
+        if (point.isEmpty() || point == "/" || elapsed.elapsed() >= budget)
+            continue;
+        const auto access = attributes(point, QStringLiteral("org.freedesktop.NetworkManager.AccessPoint"));
+        bool ok = false;
+        const auto strength = access.value("Strength").toUInt(&ok);
+        if (ok && strength <= 100)
+            device.signalPercent = strength;
+        const auto ssid = QString::fromUtf8(access.value("Ssid").toByteArray()).simplified();
+        device.connection = ssid.toStdString();
+    }
 }

@@ -69,6 +69,21 @@ Indicators simulateIndicators(unsigned tick, Scenario scenario)
     } else {
         indicators.gpus.push_back({"dGPU", {scenario == Scenario::Limited ? Status::Unsupported : status, 0}, {}, {}});
     }
+    for (auto &gpu : indicators.gpus) {
+        const bool integrated = gpu.address == "iGPU";
+        gpu.name = integrated ? "AMD Radeon 680M Integrated Graphics" :
+            "NVIDIA GeForce RTX 4060 Laptop GPU – Discrete High Performance Adapter";
+        gpu.runtime = scenario == Scenario::Limited && !integrated ? "suspended" : "active";
+        if (status == Status::Available && gpu.runtime == "active") {
+            gpu.temperature = integrated ? Reading{status, double(40 + tick % 15)} : indicators.gpuTemperature;
+            gpu.watts = {status, (integrated ? 9.0 : 38.0) + tick % 12};
+            gpu.currentClockMHz = gpu.clockMHz ? gpu.clockMHz->used : 800.0 + (tick % 12) * 60;
+            if (integrated) {
+                gpu.sharedMemory = Capacity{1.1 + (tick % 9) / 10.0, 8};
+                gpu.packagePower = true;
+            }
+        }
+    }
     return indicators;
 }
 

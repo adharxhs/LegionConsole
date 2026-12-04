@@ -1,0 +1,266 @@
+#include "console_navigation.h"
+#include "dashboard.h"
+#include "linux_telemetry.h"
+#include "monitor_pages.h"
+#include "network_page.h"
+#include "nvidia_telemetry.h"
+#include "process_page.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QDateTime>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QTableWidget>
+#include <QTest>
+#include <QToolButton>
+#include <QTimer>
+#include <QTreeWidget>
+
+#include <algorithm>
+
+namespace {
+QLabel *labelContaining(const QWidget &page, const QString &value)
+{
+    const auto labels = page.findChildren<QLabel *>();
+    const auto found = std::ranges::find_if(labels, [&value](const auto *label) { return label->text().contains(value); });
+    return found == labels.end() ? nullptr : *found;
+}
+
+QPushButton *buttonText(const QWidget &page, const QString &text)
+{
+    const auto buttons = page.findChildren<QPushButton *>();
+    const auto found = std::ranges::find_if(buttons, [&text](const auto *button) { return button->text() == text; });
+    return found == buttons.end() ? nullptr : *found;
+}
+
+void capture(QWidget &window, const QString &name)
+{
+    const auto destination = qEnvironmentVariable("LEGION_MONITOR_TEST_CAPTURES");
+    if (!destination.isEmpty() && QDir().mkpath(destination))
+        window.grab().save(QDir(destination).filePath(name + ".png"));
+}
+}
+
+class MonitorPagesTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void resizesAndRendersEveryMonitoringTab_data()
+    {
+        QTest::addColumn<bool>("physical");
+        QTest::addColumn<bool>("discreteOnly");
+        QTest::newRow("hybrid") << false << false;
+        QTest::newRow("discrete-only") << false << true;
+        if (qEnvironmentVariableIsSet("LEGION_MONITOR_TEST_LIVE"))
+            QTest::newRow("physical") << true << false;
+    }
+
+    void resizesAndRendersEveryMonitoringTab()
+    {
+        QFETCH(bool, physical);
+        QFETCH(bool, discreteOnly);
+        LiveHistory history;
+        QMainWindow window;
+        window.setMinimumSize(650, 480);
+        auto *navigation = new ConsoleNavigation;
+        window.setCentralWidget(navigation);
+        auto *overview = new Dashboard({}, history);
+        auto *cpu = new CpuPage(history);
+        auto *memory = new MemoryPage(history);
+        auto *gpu = new GraphicsPage(history);
+        auto *processes = new ProcessPage(history, !physical);
+        auto *network = new NetworkMonitorPage(history, !physical);
+        auto *storage = new StoragePage(history);
+        const std::array<std::pair<QWidget *, QString>, 7> pages{{std::pair<QWidget *, QString>{overview, "Overview"}, {cpu, "CPU"}, {memory, "Memory"},
+                               {gpu, "GPU"}, {processes, "Processes"}, {network, "Network"}, {storage, "Storage"}}};
+        const std::array icons{"overview", "cpu", "memory", "graphics", "processes", "network", "storage"};
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            const auto &[page, name] = pages[i];
+            navigation->addPage(page, name, QString::fromLatin1(icons[i]), name != "Overview");
+        }
+        applyConsoleTheme(window, ConsoleAppearance::Dark);
+        window.resize(window.minimumSize());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        legion::LinuxTelemetry linuxTelemetry;
+        legion::SystemMonitor systemMonitor;
+        const auto scenario = discreteOnly ? legion::Scenario::DiscreteOnly : legion::Scenario::Normal;
+        legion::SystemSample current;
+        legion::Indicators indicators;
+        legion::Snapshot snapshot;
+        const auto end = QDateTime::currentMSecsSinceEpoch();
+        for (unsigned index = 0; index < 12; ++index) {
+            if (physical) {
+                current = systemMonitor.sample();
+                sampleWifiMetadata(current);
+                snapshot = linuxTelemetry.sample(&indicators);
+                if (index == 0)
+                    QTest::qWait(120);
+                if (index == 11)
+                    legion::sampleActiveNvidia(indicators, &current.processes);
+            } else {
+                current = legion::simulateSystem(index, scenario);
+                indicators = legion::simulateIndicators(index, scenario);
+                snapshot = legion::simulate(index, scenario);
+            }
+            recordMonitorHistory(history, end - (11 - index) * 1000, snapshot, indicators, current);
+        }
+        if (physical) {
+            QVERIFY(snapshot[legion::CpuUsage].status == legion::Status::Available);
+            QVERIFY(indicators.ramGiB);
+            QVERIFY(!current.processes.empty());
+            QVERIFY(!current.drives.empty());
+            QVERIFY(std::ranges::any_of(current.drives, [](const auto &drive) { return drive.readBytes.has_value(); }));
+            QVERIFY(std::ranges::any_of(current.networks, [](const auto &net) { return net.download.has_value(); }));
+            qInfo() << "Physical sample" << indicators.cores.size() << "logical CPUs,"
+                    << current.processes.size() << "processes," << current.drives.size()
+                    << "drives," << current.volumes.size() << "mounts," << current.networks.size() << "interfaces";
+            for (const auto &net : current.networks)
+                qInfo() << "Interface" << QString::fromStdString(net.name) << "available link Mbps"
+                        << net.linkMbps.has_value() << "available signal" << (net.signalDbm || net.signalPercent);
+            for (const auto &device : indicators.gpus)
+                qInfo() << "GPU" << QString::fromStdString(device.runtime) << "available utilization"
+                        << (device.usage.status == legion::Status::Available);
+            qInfo() << "Battery temperature available" << (snapshot[legion::BatteryTemperature].status == legion::Status::Available);
+        }
+
+        if (!physical)
+            indicators.battery.status = "Charging with battery conservation enabled until the upper threshold is reached";
+        overview->updateReadings(snapshot, indicators);
+        overview->refreshGraphs();
+        if (!physical)
+            overview->updatePower("Balanced", "Enabled");
+        cpu->updateReadings(snapshot, indicators, current);
+        memory->updateReadings(indicators, current);
+        gpu->updateReadings(indicators);
+        processes->updateReadings(current);
+        network->updateReadings(current);
+        storage->updateReadings(current);
+        QCoreApplication::processEvents();
+        const auto overviewGraphs = overview->findChildren<QLabel *>("monitorHeadline");
+        QCOMPARE(overviewGraphs.size(), 2);
+        for (const auto *label : overviewGraphs) {
+            QVERIFY(label->text().contains('%'));
+            QVERIFY(overview->rect().contains(label->mapTo(overview, label->rect().bottomRight())));
+        }
+        QVERIFY(overview->findChildren<QToolButton *>().empty());
+        if (!physical) {
+            const auto *longName = labelContaining(*overview, "High Performance Adapter");
+            QVERIFY(longName && longName->wordWrap());
+            const auto *longStatus = labelContaining(*overview, "upper threshold is reached");
+            QVERIFY(longStatus && longStatus->wordWrap());
+            QCOMPARE(gpu->findChildren<QWidget *>("livePlot").size(), discreteOnly ? 1 : 2);
+        }
+
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            navigation->showPage(int(i));
+            QCoreApplication::processEvents();
+            auto *page = pages[i].first;
+            QVERIFY2(page->isVisible(), qPrintable(pages[i].second));
+            if (auto *area = qobject_cast<QScrollArea *>(page))
+                QVERIFY2(area->horizontalScrollBar()->maximum() == 0, qPrintable(pages[i].second));
+            capture(window, QStringLiteral("%1-narrow-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
+            window.showMaximized();
+            QTest::qWait(90);
+            QVERIFY(window.isMaximized());
+            capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
+            window.showNormal();
+            window.resize(window.minimumSize());
+            QTest::qWait(90);
+        }
+        QCOMPARE(window.size(), window.minimumSize());
+        navigation->showPage(1);
+        auto *core = cpu->findChild<QToolButton *>();
+        QVERIFY(core);
+        core->click();
+        QVERIFY(labelContaining(*cpu, "CPU 0 history"));
+        QVERIFY(cpu->findChild<QWidget *>("livePlot"));
+    }
+
+    void preservesProcessSelectionAndScroll()
+    {
+        LiveHistory history;
+        ProcessPage page(history, true);
+        page.resize(650, 480);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto sample = legion::simulateSystem(4, legion::Scenario::Normal);
+        for (int i = 0; i < 80; ++i) {
+            auto process = sample.processes.front();
+            process.id.pid = 1500 + i;
+            sample.processes.push_back(std::move(process));
+        }
+        page.updateReadings(sample);
+        auto *table = page.findChild<QTreeWidget *>();
+        QVERIFY(table);
+        QTRY_VERIFY(table->verticalScrollBar()->maximum() > 0);
+        table->sortItems(1, Qt::AscendingOrder);
+        table->setCurrentItem(table->topLevelItem(35));
+        table->verticalScrollBar()->setValue(table->verticalScrollBar()->maximum() / 2);
+        const auto position = table->verticalScrollBar()->value();
+        const auto pid = table->currentItem()->text(1);
+        sample.processes.back().cpuPercent = 99;
+        page.updateReadings(sample);
+        QCoreApplication::processEvents();
+        QCOMPARE(table->currentItem()->text(1), pid);
+        QCOMPARE(table->verticalScrollBar()->value(), position);
+    }
+
+    void searchesSortsAndProtectsProcessActions()
+    {
+        LiveHistory history;
+        ProcessPage page(history, true);
+        page.resize(650, 600);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto sample = legion::simulateSystem(7, legion::Scenario::Normal);
+        page.updateReadings(sample);
+        auto *tree = page.findChild<QTreeWidget *>();
+        auto *filter = page.findChild<QLineEdit *>();
+        auto *hierarchy = page.findChild<QCheckBox *>();
+        QVERIFY(tree && filter && hierarchy);
+        QCOMPARE(tree->topLevelItemCount(), 3);
+        tree->sortItems(1, Qt::DescendingOrder);
+        QCOMPARE(tree->topLevelItem(0)->text(1), QString("1380"));
+        filter->setText("browser");
+        QCOMPARE(tree->topLevelItem(0)->isHidden(), true);
+        filter->clear();
+        hierarchy->setChecked(true);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        auto *child = tree->topLevelItem(0)->child(0);
+        QCOMPARE(child->text(1), QString("1380"));
+        tree->setCurrentItem(child);
+        page.updateReadings(sample);
+        QCOMPARE(tree->currentItem()->text(1), QString("1380"));
+
+        auto *terminate = buttonText(page, "End process");
+        auto *force = buttonText(page, "Force stop…");
+        QVERIFY(terminate && terminate->isEnabled() && force && force->isEnabled());
+        QTimer::singleShot(0, [] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (dialog)
+                dialog->reject();
+        });
+        force->click();
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
+        terminate->click();
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 1);
+        auto *browser = tree->topLevelItem(0)->child(0);
+        QCOMPARE(browser->text(1), QString("1120"));
+        tree->setCurrentItem(browser);
+        ++sample.processes[1].id.startTicks;
+        page.updateReadings(sample);
+        QVERIFY(!terminate->isEnabled());
+    }
+};
+
+QTEST_MAIN(MonitorPagesTest)
+#include "monitor_pages_test.moc"

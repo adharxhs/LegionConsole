@@ -97,6 +97,11 @@ private slots:
         write("sys/class/drm/card1/device/mem_info_vram_used", "1073741824\n");
         write("sys/class/drm/card1/device/mem_info_vram_total", "4294967296\n");
 
+        write("sys/class/drm/card1/device/hwmon/hwmon6/freq1_input", "880000000\n");
+        write("sys/class/drm/card1/device/hwmon/hwmon6/power1_average", "9500000\n");
+        write("sys/class/drm/card1/device/mem_info_gtt_used", "536870912\n");
+        write("sys/class/drm/card1/device/mem_info_gtt_total", "8589934592\n");
+
         const auto first = backend.sample(&indicators);
         QCOMPARE(first[BatteryPower].status, Status::Available);
         QCOMPARE(first[BatteryPower].value, 0.0);
@@ -116,11 +121,18 @@ private slots:
         QCOMPARE(indicators.gpus.front().usage.status, Status::Missing);
         QCOMPARE(indicators.gpus.front().temperature.status, Status::Missing);
         QVERIFY(!indicators.gpus.front().vram.has_value());
+        QVERIFY(!indicators.gpus.front().sharedMemory.has_value());
+        QVERIFY(!indicators.gpus.front().clockMHz.has_value());
 
         write("proc/stat", "cpu 120 0 0 180 0 0 0 0\ncpu2 70 0 0 80 0 0 0 0\n");
         write("sys/class/drm/card1/device/power/runtime_status", "active\n");
         backend.sample(&indicators);
         QCOMPARE(indicators.gpus.front().temperature.value, 57.0);
+        QCOMPARE(indicators.gpus.front().watts.value, 9.5);
+        QVERIFY(indicators.gpus.front().sharedMemory);
+        QCOMPARE(indicators.gpus.front().sharedMemory->used, 0.5);
+        QCOMPARE(indicators.gpus.front().sharedMemory->total, 8.0);
+        QCOMPARE(indicators.gpus.front().currentClockMHz, std::optional(880.0));
 
         QCOMPARE(indicators.cores.size(), 1);
         QCOMPARE(indicators.cores.front().first, 2u);

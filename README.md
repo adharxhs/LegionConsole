@@ -1,14 +1,14 @@
 # Legion Console
 
-Legion Console is a Linux desktop utility in development for Lenovo Legion and LOQ laptops. The current build reads CPU utilization, CPU temperature on supported CPU drivers, battery charge, and up to three fans exposed by the LenovoLegionLinux hwmon driver. The dashboard also shows the active Linux power profile and battery conservation status when available. The overview adds live logical CPU, RAM, fan, and GPU meters, plus clock, swap, and VRAM bars. GPU meters use the detected DRM device and display readings only when its driver exposes them and reports the device active. For already-active NVIDIA devices, `nvidia-smi` supplies the device name, usage, graphics clock, VRAM, temperature, and power. The probe is skipped when an NVIDIA GPU is suspended or its runtime state cannot be verified.
+Legion Console is a Linux Task Manager and control console for Lenovo Legion and LOQ laptops. Standard CPU, memory, process, network, and storage monitoring uses Linux interfaces and works without LenovoLegionLinux. Optional laptop controls and sensors are available when the app detects the corresponding driver and capabilities.
 
-The Battery tab shows external power, charging state, power draw, temperature, battery health, energy, and cycle count when the hardware reports them. History and CSV export include charge, power, and temperature, with selectable ranges from 15 minutes to 24 hours.
-
-The Power page lists the kernel platform profiles and CPU frequency policies, including governor, energy preference, boost, and available clock bounds.
-
-The Fans page loads the active curve in the background. It plots RPM when the driver encoding or firmware calibration is known and shows the selected point’s rise and fall thresholds. The overview can use the active curve ceiling when the driver only exposes a conversion reference.
-
-The left sidebar includes Graphics, Display, Audio, Lighting, and Network. Audio controls default output and microphone level and mute through WirePlumber (`wpctl`). Display lists modes through KDE's `kscreen-doctor` when installed and can change brightness through PowerDevil. Lighting presents keyboard backlight modes when UPower exposes them. Network reads connection status and controls the Wi-Fi radio through NetworkManager. These integrations are optional and the simulator keeps changes in memory.
+- **Overview, CPU, and Memory** show live CPU and RAM graphs, expandable logical CPU histories, clocks, temperatures, RAM cache, and separate swap history.
+- **GPU** shows each detected adapter and its driver readings. The NVIDIA query runs only when the app can verify that all detected NVIDIA adapters are already active.
+- **Processes** supports flat and tree views, search, sorting, and recent CPU and resident-memory history. Process CPU uses 100% for one fully loaded logical CPU. Disk and GPU readings depend on driver support and Linux permissions. End and Force stop use the selected process identity and Linux PID descriptors under the signed-in user's permissions.
+- **Network** shows measured throughput separately from link speed. NetworkManager can supply Wi-Fi signal and connection details and continues to manage the Wi-Fi radio control.
+- **Storage** separates physical drive activity from space on local mounted volumes. The aggregate counts physical drives once, including I/O on their partitions.
+- **Battery & Power**, **Fans**, **Display & Lighting**, and **Audio** keep the existing capability checks and controls. Battery temperature appears when Linux exposes the battery sensor.
+- **History** keeps the combined CPU, GPU, and fan graph and CSV export. The live graphs on the monitoring tabs retain up to five minutes in memory, including gaps for unavailable readings.
 
 ## Build and run
 
@@ -27,7 +27,14 @@ To build and test the telemetry domain without Qt, configure a separate build wi
 
 ## Verification
 
-CTest exercises telemetry status handling and launches the Qt dashboard offscreen with the limited scenario. For desktop verification, launch on Wayland and X11 at integer and fractional scale, then resize, maximize, restore, close, and relaunch. Check that the readings remain legible and continue updating.
+CTest covers counter resets and elapsed-time rates, missing readings, PID reuse protection, simulator paths, and the monitoring widgets. To run the widget checks in a Fedora desktop session, use the platform and scale you want to verify.
+
+```sh
+QT_SCALE_FACTOR=1.25 build/monitor_pages_test -platform wayland
+QT_SCALE_FACTOR=1.25 build/monitor_pages_test -platform xcb
+```
+
+Set `LEGION_MONITOR_TEST_LIVE=1` to include read-only checks against the current machine. The checks exercise the 650 × 480 minimum logical window, maximize and restore, long names, and both hybrid and discrete-only GPU layouts.
 
 ## Fedora RPM
 
@@ -44,8 +51,9 @@ Open **Legion Console** from the application menu. The package installs the app,
 
 1. On the test laptop, confirm the model, BIOS, kernel module, and CLI detection on the Diagnostics tab. Copy the report and check that it excludes serial numbers and the home directory path.
 2. Launch with no flags. Confirm that CPU usage begins updating after the second poll. Check battery charge, CPU temperature, and fan speed against the corresponding Linux readings.
-3. Leave the app open for at least 20 seconds. Open History, select a metric, and export CSV. Check timestamps, units, and unavailable readings. Close and reopen the live app and verify that its recent history is retained.
-4. Repeat the window checks from the Verification section on both display backends. Run a simulator scenario and confirm the dashboard labels its data as simulated.
+3. Check the CPU and Memory graphs, verify that the detected GPU has its own view, and inspect a process without sending a signal. Compare an active interface's throughput with its link speed. On Storage, check drive activity and mounted volume space.
+4. Leave the app open for at least 20 seconds. Open History, select a metric, and export CSV. Check timestamps, units, and unavailable readings. Close and reopen the live app and verify that its recent history is retained.
+5. Repeat the window checks from the Verification section on both display backends. Run a simulator scenario and confirm the dashboard labels its data as simulated.
 
 
 ## Battery conservation smoke test

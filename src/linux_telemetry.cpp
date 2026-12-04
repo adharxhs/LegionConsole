@@ -294,7 +294,9 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             gpu.vendor = *vendor;
             gpu.runtime = readLine(device / "power/runtime_status");
             // Runtime status is metadata. Skip driver metric files unless the device is active.
-            if (gpu.runtime == "active") {
+            const bool readable = gpu.runtime == "active" || (gpu.runtime == "unsupported" && *vendor != "0x10de");
+            if (readable) {
+                gpu.name = readLine(device / "product_name");
                 if (const auto usage = read<double>(device / "gpu_busy_percent"); usage && *usage >= 0 && *usage <= 100)
                     gpu.usage = {Status::Available, *usage};
                 visitEntries(device / "hwmon", [&](const fs::path &sensor) {
@@ -303,16 +305,37 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
                     if (const auto temperature = read<double>(sensor / "temp1_input");
                         temperature && std::isfinite(*temperature))
                         gpu.temperature = {Status::Available, *temperature / 1000};
+                    if (const auto hz = read<double>(sensor / "freq1_input"); hz && std::isfinite(*hz) && *hz >= 0)
+                        gpu.currentClockMHz = *hz / 1e6;
+                    auto power = read<double>(sensor / "power1_average");
+                    if (!power)
+                        power = read<double>(sensor / "power1_input");
+                    if (power && std::isfinite(*power) && *power >= 0) {
+                        gpu.watts = {Status::Available, *power / 1e6};
+                        // AMD reports combined SoC power on APUs.
+                        gpu.packagePower = true;
+                    }
                 });
-                const auto used = read<double>(device / "mem_info_vram_used");
-                const auto total = read<double>(device / "mem_info_vram_total");
-                constexpr double bytesPerGib = 1024.0 * 1024 * 1024;
-                if (used && total && *used >= 0 && *total > 0)
-                    gpu.vram = Capacity{*used / bytesPerGib, *total / bytesPerGib};
-                const auto current = read<double>(card / "gt_cur_freq_mhz");
-                const auto max = read<double>(card / "gt_max_freq_mhz");
-                if (current && max && *current >= 0 && *max > 0)
-                    gpu.clockMHz = Capacity{*current, *max};
+                const auto memory = [&](const char *usedPath, const char *totalPath) -> std::optional<Capacity> {
+                    const auto used = read<double>(device / usedPath);
+                    const auto total = read<double>(device / totalPath);
+                    constexpr double bytesPerGib = 1024.0 * 1024 * 1024;
+                    if (!used || !total || !std::isfinite(*used) || !std::isfinite(*total) ||
+                        *used < 0 || *total <= 0)
+                        return {};
+                    return Capacity{*used / bytesPerGib, *total / bytesPerGib};
+                };
+                gpu.vram = memory("mem_info_vram_used", "mem_info_vram_total");
+                gpu.sharedMemory = memory("mem_info_gtt_used", "mem_info_gtt_total");
+                if (*vendor == "0x8086") {
+                    auto current = read<double>(card / "gt_cur_freq_mhz");
+                    if (!current)
+                        current = read<double>(card / "gt/gt0/rps_cur_freq_mhz");
+                    if (!current)
+                        current = read<double>(device / "tile0/gt0/freq0/cur_freq");
+                    if (current && std::isfinite(*current) && *current >= 0)
+                        gpu.currentClockMHz = *current;
+                }
             } else {
                 gpu.usage = {Status::Missing};
             }
@@ -333,6 +356,10 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             }
         });
         for (auto &gpu : indicators->gpus) {
+            if (gpu.vendor == "0x1002" && gpu.name.empty())
+                gpu.name = "AMD Radeon Graphics";
+            if (gpu.vendor == "0x8086" && gpu.name.empty())
+                gpu.name = "Intel Graphics";
             if (gpu.vendor == "0x10de") {
                 const auto info = root_ / "proc/driver/nvidia/gpus" / gpu.address / "information";
                 const auto model = readLine(info);

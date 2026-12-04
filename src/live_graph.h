@@ -39,6 +39,8 @@ public:
               double minimumCeiling = 0, bool compact = false);
     void setKeys(QStringList keys);
     void refresh();
+    void setMinimumCeiling(double value);
+    void setTimeRangeIndex(int index);
 
 protected:
     void showEvent(QShowEvent *event) override;

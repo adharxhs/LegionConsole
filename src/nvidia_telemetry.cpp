@@ -26,6 +26,29 @@ bool isActive(const GpuIndicators &gpu)
     return status.open(QIODevice::ReadOnly) && status.read(32).trimmed() == "active";
 }
 
+bool safeToQuery(const Indicators &indicators)
+{
+    return std::ranges::any_of(indicators.gpus, isNvidia) &&
+           std::ranges::all_of(indicators.gpus, [](const auto &gpu) { return !isNvidia(gpu) || isActive(gpu); });
+}
+
+QString query(const QString &tool, const QStringList &arguments, int timeout)
+{
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("LC_ALL", "C");
+    process.setProcessEnvironment(environment);
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(tool, arguments);
+    if (!process.waitForStarted(200) || !process.waitForFinished(timeout)) {
+        process.kill();
+        process.waitForFinished(150);
+        return {};
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0
+        ? QString::fromUtf8(process.readAllStandardOutput()) : QString();
+}
+
 }
 
 bool parseNvidiaSample(const QString &output, GpuIndicators &gpu)
@@ -57,6 +80,7 @@ bool parseNvidiaSample(const QString &output, GpuIndicators &gpu)
         gpu.vram = Capacity{*used / 1024, *total / 1024};
     const auto current = number(5);
     const auto max = number(6);
+    gpu.currentClockMHz = current;
     if (current && max && *max > 0)
         gpu.clockMHz = Capacity{*current, *max};
     if (const auto temperature = number(7))
@@ -66,43 +90,58 @@ bool parseNvidiaSample(const QString &output, GpuIndicators &gpu)
     return true;
 }
 
-void sampleActiveNvidia(Indicators &indicators)
+std::map<int, double> parseNvidiaProcessUsage(const QString &output)
 {
-    if (std::ranges::none_of(indicators.gpus, isNvidia))
-        return;
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+    std::map<int, double> usage;
+    for (const auto &line : output.split('\n', Qt::SkipEmptyParts)) {
+        const auto fields = line.trimmed().split(whitespace, Qt::SkipEmptyParts);
+        if (fields.size() < 4 || fields.front().startsWith('#'))
+            continue;
+        bool deviceOk = false, pidOk = false, usageOk = false;
+        fields[0].toUInt(&deviceOk);
+        const int pid = fields[1].toInt(&pidOk);
+        const double sm = fields[3].toDouble(&usageOk);
+        if (deviceOk && pidOk && pid > 0 && usageOk && std::isfinite(sm) && sm >= 0 && sm <= 100) {
+            auto [it, inserted] = usage.try_emplace(pid, sm);
+            if (!inserted)
+                it->second = std::max(it->second, sm);
+        }
+    }
+    return usage;
+}
 
-    // The CLI can initialize the NVIDIA driver globally, even with a PCI selector.
-    // Query only when every discovered NVIDIA GPU is already active.
-    if (std::ranges::any_of(indicators.gpus, [](const auto &gpu) { return isNvidia(gpu) && !isActive(gpu); }))
+void sampleActiveNvidia(Indicators &indicators, std::vector<ProcessSample> *processes)
+{
+    // The CLI can initialize the driver globally, even with a PCI selector.
+    if (!safeToQuery(indicators))
         return;
-
     const auto tool = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi"));
     if (tool.isEmpty())
         return;
 
+    bool queried = false;
     for (auto &gpu : indicators.gpus) {
         if (!isNvidia(gpu))
             continue;
-        if (std::ranges::any_of(indicators.gpus, [](const auto &device) { return isNvidia(device) && !isActive(device); }))
-            break;
-        QProcess process;
-        auto environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("LC_ALL", "C");
-        process.setProcessEnvironment(environment);
-        process.setStandardErrorFile(QProcess::nullDevice());
-        process.start(tool, {
+        if (!safeToQuery(indicators))
+            return;
+        const auto output = query(tool, {
             QStringLiteral("--id=%1").arg(QString::fromStdString(gpu.address)),
             QStringLiteral("--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,"
                            "clocks.current.graphics,clocks.max.graphics,temperature.gpu,power.draw"),
             QStringLiteral("--format=csv,noheader,nounits")
-        });
-        if (!process.waitForStarted(200) || !process.waitForFinished(350)) {
-            process.kill();
-            process.waitForFinished(150);
-            continue;
-        }
-        if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0)
-            parseNvidiaSample(QString::fromUtf8(process.readAllStandardOutput()), gpu);
+        }, 350);
+        queried |= parseNvidiaSample(output, gpu);
+    }
+    if (!queried || !processes || !safeToQuery(indicators))
+        return;
+
+    const auto utilization = parseNvidiaProcessUsage(query(tool, {"pmon", "-s", "u", "-c", "1"}, 1100));
+    for (auto &process : *processes) {
+        const auto reading = utilization.find(process.id.pid);
+        if (reading != utilization.end() && readProcessId(process.id.pid) == process.id)
+            process.gpuPercent = std::max(process.gpuPercent.value_or(0), reading->second);
     }
 }
 

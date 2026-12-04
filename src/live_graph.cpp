@@ -19,6 +19,17 @@ namespace {
 constexpr qint64 retention = 300000;
 constexpr qint64 maxGap = 4000;
 
+QString axisValue(double value)
+{
+    if (std::abs(value) >= 1e6)
+        return QString::number(value / 1e6, 'g', 3) + QStringLiteral("M");
+    if (std::abs(value) >= 1e3)
+        return QString::number(value / 1e3, 'g', 3) + QStringLiteral("k");
+    if (std::abs(value) > 0 && std::abs(value) < 0.001)
+        return QString::number(value, 'g', 2);
+    return QString::number(value, 'g', 3);
+}
+
 QLabel *plainLabel(const QString &text, const char *name)
 {
     auto *label = new QLabel(text);
@@ -44,6 +55,9 @@ void LiveHistory::record(qint64 time, const Readings &readings)
     }
     for (auto it = data_.begin(); it != data_.end();) {
         auto &points = it->second;
+        if (!points.empty() && points.back().time == latest_ && latest_ != time &&
+            points.back().value && time - latest_ <= maxGap && !readings.contains(it->first))
+            points.push_back({time, {}});
         while (!points.empty() && (points.front().time < time - retention || points.size() > 360))
             points.pop_front();
         it = points.empty() ? data_.erase(it) : std::next(it);
@@ -62,7 +76,10 @@ QString displayMetric(legion::Value value, const QString &unit)
 {
     if (!value)
         return QObject::tr("Unavailable");
-    return QString::number(*value, 'f', unit == "%" || unit == "MHz" || unit == "dBm" ? 0 : 1)
+    const auto formatted = std::abs(*value) > 0 && std::abs(*value) < 0.1
+        ? QString::number(*value, 'g', 2)
+        : QString::number(*value, 'f', unit == "%" || unit == "MHz" || unit == "dBm" ? 0 : 1);
+    return formatted
         + (unit == "%" || unit.isEmpty() ? QString() : QStringLiteral(" ")) + unit;
 }
 
@@ -85,7 +102,7 @@ legion::Value percentOf(std::optional<legion::Capacity> capacity)
 class LivePlot final : public QWidget {
 public:
     LivePlot(LiveGraph &graph, double minimumCeiling, bool compact)
-        : QWidget(&graph), graph_(graph), minimumCeiling_(minimumCeiling)
+        : QWidget(&graph), graph_(graph), minimumCeiling_(minimumCeiling), compact_(compact)
     {
         setObjectName("livePlot");
         setMouseTracking(true);
@@ -93,6 +110,8 @@ public:
         setMinimumHeight(compact ? 98 : 130);
         setAccessibleDescription(tr("Use Left and Right to inspect readings. Escape returns to the current reading."));
     }
+
+    void setMinimumCeiling(double value) { minimumCeiling_ = value; }
 
     qint64 start() const { return graph_.history_.latestTime() - graph_.range_->currentData().toLongLong(); }
 
@@ -141,7 +160,7 @@ protected:
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             painter.setPen(colors.color(QPalette::Text));
             painter.drawText(QRectF(2, y - 9, area.left() - 9, 18), Qt::AlignRight | Qt::AlignVCenter,
-                             QString::number(value, 'g', 3));
+                             axisValue(value));
             const auto time = beginning + (end - beginning) * tick / 2;
             const auto x = position(time, 0).x();
             painter.setPen(colors.color(QPalette::Mid));
@@ -232,7 +251,7 @@ protected:
     }
 
 private:
-    QRectF plotArea() const { return QRectF(rect()).adjusted(48, 12, -34, -25); }
+    QRectF plotArea() const { return QRectF(rect()).adjusted(compact_ ? 32 : 56, 12, -31, -25); }
     void inspect(std::optional<qint64> time)
     {
         if (graph_.hovered_ == time)
@@ -243,6 +262,7 @@ private:
     }
     LiveGraph &graph_;
     double minimumCeiling_;
+    bool compact_;
     qint64 xStart_ = 0;
 };
 
@@ -257,6 +277,8 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     auto *heading = new QHBoxLayout;
     heading->addWidget(plainLabel(title, "panelTitle"), 1);
     range_ = new QComboBox;
+    if (compact)
+        range_->hide();
     range_->setAccessibleName(tr("%1 time range").arg(title));
     range_->addItem(tr("30 s"), 30000);
     range_->addItem(tr("1 min"), 60000);
@@ -284,6 +306,11 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
         legends_.push_back(entry);
         legend->addWidget(entry, int(i), 1);
     }
+    if (compact)
+        for (std::size_t i = 0; i < swatches_.size(); ++i) {
+            swatches_[i]->hide();
+            legends_[i]->hide();
+        }
     layout->addLayout(legend);
     time_ = plainLabel({}, "secondary");
     layout->addWidget(time_);
@@ -331,8 +358,8 @@ void LiveGraph::updateLegend()
 {
     const auto latest = history_.latestTime();
     const auto when = hovered_.value_or(latest);
-    time_->setText(!when ? tr("Waiting for data") : (hovered_ ? tr("Sample at %1") : tr("Latest sample at %1"))
-                       .arg(QDateTime::fromMSecsSinceEpoch(when).toString("HH:mm:ss")));
+    auto timeText = !when ? tr("Waiting for data") : (hovered_ ? tr("Sample at %1") : tr("Latest sample at %1"))
+                        .arg(QDateTime::fromMSecsSinceEpoch(when).toString("HH:mm:ss"));
     for (std::size_t i = 0; i < series_.size(); ++i) {
         const auto &points = history_.points(keys_.value(qsizetype(i)));
         const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
@@ -346,9 +373,23 @@ void LiveGraph::updateLegend()
         painter.end();
         swatches_[i]->setPixmap(swatch);
         if (headline_ && i == 0) {
+            if (hovered_)
+                timeText += tr("  ·  %1").arg(displayMetric(value, series_[i].unit));
             const auto current = !points.empty() && points.back().time == latest ? points.back().value : legion::Value{};
             headline_->setText(current ? displayMetric(current, series_[i].unit) : QStringLiteral("—"));
             headline_->setAccessibleDescription(displayMetric(current, series_[i].unit));
         }
     }
+    time_->setText(timeText);
+}
+
+void LiveGraph::setMinimumCeiling(double value)
+{
+    plot_->setMinimumCeiling(value);
+    refresh();
+}
+
+void LiveGraph::setTimeRangeIndex(int index)
+{
+    range_->setCurrentIndex(index);
 }

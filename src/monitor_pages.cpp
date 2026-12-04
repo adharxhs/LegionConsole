@@ -1,7 +1,6 @@
 #include "monitor_pages.h"
 #include "network_page.h"
 
-#include <QButtonGroup>
 #include <QComboBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -14,6 +13,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <numeric>
 #include <set>
 
 namespace {
@@ -78,6 +78,7 @@ QComboBox *deviceSelector(QVBoxLayout &layout, const QString &title)
     auto *selector = new QComboBox;
     selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     selector->setMinimumContentsLength(8);
+    selector->setMaximumWidth(480);
     selector->setAccessibleName(title);
     selector->setEnabled(false);
     name->setBuddy(selector);
@@ -206,8 +207,16 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
                              const legion::SystemSample &system)
 {
     total_->refresh();
+    legion::Value average;
+    if (indicators.cpuClockMHz) {
+        average = indicators.cpuClockMHz->used;
+    } else if (!system.coreClockMHz.empty()) {
+        const auto total = std::accumulate(system.coreClockMHz.begin(), system.coreClockMHz.end(), 0.0,
+                                           [](double sum, const auto &pair) { return sum + pair.second; });
+        average = total / system.coreClockMHz.size();
+    }
     summary_->setText(tr("Average clock  %1     ·     Temperature  %2")
-        .arg(displayMetric(indicators.cpuClockMHz ? legion::Value{indicators.cpuClockMHz->used} : legion::Value{}, "MHz"),
+        .arg(displayMetric(average, "MHz"),
              displayMetric(availableValue(snapshot[legion::CpuTemperature]), "°C")));
     std::set<unsigned> present;
     bool rearrange = false;
@@ -298,6 +307,8 @@ void MemoryPage::updateReadings(const legion::Indicators &indicators, const legi
 {
     const auto ram = indicators.ramGiB;
     const auto swap = indicators.swapGiB;
+    ram_->setMinimumCeiling(ram ? ram->total : 0);
+    swap_->setMinimumCeiling(swap ? swap->total : 0);
     const std::array values{
         ram ? legion::Value{ram->used} : legion::Value{}, divide(system.availableMemory, GiB),
         ram ? legion::Value{ram->total} : legion::Value{}, divide(system.cachedMemory, GiB),
@@ -347,8 +358,9 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
                            tr("%1  ·  Runtime state %2").arg(address, gpu.runtime.empty() ? tr("unavailable") : text(gpu.runtime)));
         const std::array values{
             displayCapacity(gpu.vram, "GiB"), displayCapacity(gpu.sharedMemory, "GiB"),
-            displayMetric(gpu.clockMHz ? legion::Value{gpu.clockMHz->used} : legion::Value{}, "MHz"),
-            displayMetric(availableValue(gpu.temperature), "°C"), displayMetric(availableValue(gpu.watts), "W")
+            displayMetric(gpu.currentClockMHz, "MHz"),
+            displayMetric(availableValue(gpu.temperature), "°C"),
+            displayMetric(availableValue(gpu.watts), "W") + (gpu.packagePower ? tr(" (SoC)") : QString())
         };
         for (std::size_t i = 0; i < values.size(); ++i)
             view.details[i]->setText(values[i]);
@@ -366,21 +378,25 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
 
 NetworkMonitorPage::NetworkMonitorPage(const LiveHistory &history, bool simulated)
 {
-    auto *status = card(*body_, tr("Connection and Wi-Fi radio"));
-    status->addWidget(makeNetworkPage(simulated));
     auto *interface = card(*body_);
     interfaces_ = deviceSelector(*interface, tr("Interface"));
     details_ = label(tr("Waiting for interface discovery"), "reading");
     interface->addWidget(details_);
     traffic_ = new LiveGraph(history, tr("Measured throughput"), {{tr("Download"), "MiB/s"}, {tr("Upload"), "MiB/s"}});
     interface->addWidget(traffic_);
+    auto *status = card(*body_, tr("Connection and Wi-Fi radio"));
+    auto *controls = makeNetworkPage(simulated);
+    controls->layout()->setContentsMargins(0, 0, 0, 0);
+    status->addWidget(controls);
     connect(interfaces_, &QComboBox::currentIndexChanged, this, [this] { showInterface(); });
 }
 
 void NetworkMonitorPage::updateReadings(const legion::SystemSample &system)
 {
     networks_ = system.networks;
-    std::ranges::sort(networks_, {}, &legion::NetworkSample::name);
+    std::ranges::sort(networks_, [](const auto &left, const auto &right) {
+        return std::pair{left.state != "up", left.name} < std::pair{right.state != "up", right.name};
+    });
     updateChoices(*interfaces_, networks_);
     showInterface();
 }
@@ -397,6 +413,8 @@ void NetworkMonitorPage::showInterface()
     const auto &net = networks_.at(index);
     auto description = tr("%1  ·  %2\nNegotiated link speed  %3")
         .arg(net.wireless ? tr("Wi-Fi") : tr("Ethernet"), interfaceState(net.state), displayMetric(net.linkMbps, "Mb/s"));
+    if (!net.connection.empty())
+        description += tr("\nConnected to %1").arg(text(net.connection));
     if (net.wireless)
         description += tr("\nSignal strength  %1").arg(net.signalDbm ? displayMetric(net.signalDbm, "dBm")
                                                                      : displayMetric(net.signalPercent, "%"));
