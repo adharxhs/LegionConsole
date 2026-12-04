@@ -1,0 +1,487 @@
+#include "monitor_pages.h"
+#include "network_page.h"
+
+#include <QButtonGroup>
+#include <QComboBox>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QResizeEvent>
+#include <QSignalBlocker>
+#include <QTableWidget>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <set>
+
+namespace {
+constexpr double GiB = 1024.0 * 1024 * 1024;
+constexpr double MiB = 1024.0 * 1024;
+
+QString text(const std::string &value) { return QString::fromStdString(value); }
+
+legion::Value divide(legion::Value value, double scale)
+{
+    return value ? legion::Value{*value / scale} : legion::Value{};
+}
+
+QLabel *label(const QString &value, const char *name = "secondary")
+{
+    auto *widget = new QLabel(value);
+    widget->setTextFormat(Qt::PlainText);
+    widget->setWordWrap(true);
+    widget->setObjectName(name);
+    return widget;
+}
+
+QVBoxLayout *card(QVBoxLayout &body, const QString &title = {})
+{
+    auto *frame = new QFrame;
+    frame->setObjectName("panel");
+    auto *layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(8);
+    if (!title.isEmpty())
+        layout->addWidget(label(title, "panelTitle"));
+    body.insertWidget(qMax(0, body.count() - 1), frame);
+    return layout;
+}
+
+template<std::size_t N>
+std::array<QLabel *, N> details(QVBoxLayout &parent, const std::array<QString, N> &names)
+{
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(6);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    std::array<QLabel *, N> values{};
+    for (std::size_t i = 0; i < N; ++i) {
+        auto *tile = new QVBoxLayout;
+        tile->setSpacing(2);
+        tile->addWidget(label(names[i]));
+        values[i] = label(QObject::tr("Waiting"), "reading");
+        values[i]->setAccessibleName(names[i]);
+        tile->addWidget(values[i]);
+        grid->addLayout(tile, int(i / 2), int(i % 2));
+    }
+    parent.addLayout(grid);
+    return values;
+}
+
+QComboBox *deviceSelector(QVBoxLayout &layout, const QString &title)
+{
+    auto *row = new QHBoxLayout;
+    auto *name = label(title, "panelTitle");
+    auto *selector = new QComboBox;
+    selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    selector->setMinimumContentsLength(8);
+    selector->setAccessibleName(title);
+    selector->setEnabled(false);
+    name->setBuddy(selector);
+    row->addWidget(name);
+    row->addWidget(selector, 1);
+    layout.addLayout(row);
+    return selector;
+}
+
+template<class Device>
+void updateChoices(QComboBox &box, const std::vector<Device> &devices)
+{
+    const auto selected = box.currentData();
+    const QSignalBlocker pause(&box);
+    bool changed = box.count() != int(devices.size());
+    for (int i = 0; !changed && i < box.count(); ++i)
+        changed = box.itemData(i) != text(devices[i].key) || box.itemText(i) != text(devices[i].name);
+    if (changed) {
+        box.clear();
+        for (const auto &device : devices)
+            box.addItem(text(device.name), text(device.key));
+        const int index = box.findData(selected);
+        if (index >= 0)
+            box.setCurrentIndex(index);
+    }
+    box.setEnabled(!devices.empty());
+}
+
+QString interfaceState(const std::string &state)
+{
+    if (state == "up")
+        return QObject::tr("Up");
+    if (state == "down")
+        return QObject::tr("Down");
+    if (state == "dormant")
+        return QObject::tr("Dormant");
+    if (state == "lowerlayerdown")
+        return QObject::tr("No carrier");
+    return QObject::tr("Unknown");
+}
+}
+
+QString monitorKey(const char *category, const std::string &device, const char *metric)
+{
+    return QLatin1String(category) + '/' + text(device) + '/' + QLatin1String(metric);
+}
+
+QString processKey(legion::ProcessId id)
+{
+    return QStringLiteral("pid/%1/%2").arg(id.pid).arg(id.startTicks);
+}
+
+void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
+                          const legion::Indicators &indicators, const legion::SystemSample &system)
+{
+    LiveHistory::Readings readings{
+        {"cpu/total", availableValue(snapshot[legion::CpuUsage])},
+        {"ram/percent", percentOf(indicators.ramGiB)},
+        {"ram/used", indicators.ramGiB ? legion::Value{indicators.ramGiB->used} : legion::Value{}},
+        {"swap/used", indicators.swapGiB && indicators.swapGiB->total > 0
+            ? legion::Value{indicators.swapGiB->used} : legion::Value{}}
+    };
+    for (const auto &[id, usage] : indicators.cores)
+        readings.emplace(QStringLiteral("cpu/%1").arg(id), availableValue(usage));
+    for (const auto &gpu : indicators.gpus)
+        readings.emplace(monitorKey("gpu", gpu.address, "usage"), availableValue(gpu.usage));
+    for (const auto &net : system.networks) {
+        readings.emplace(monitorKey("net", net.key, "rx"), divide(net.download, MiB));
+        readings.emplace(monitorKey("net", net.key, "tx"), divide(net.upload, MiB));
+    }
+    double totalRead = 0, totalWrite = 0;
+    bool completeRead = !system.drives.empty(), completeWrite = completeRead;
+    for (const auto &drive : system.drives) {
+        readings.emplace(monitorKey("disk", drive.key, "read"), divide(drive.readBytes, MiB));
+        readings.emplace(monitorKey("disk", drive.key, "write"), divide(drive.writeBytes, MiB));
+        readings.emplace(monitorKey("disk", drive.key, "reads"), drive.reads);
+        readings.emplace(monitorKey("disk", drive.key, "writes"), drive.writes);
+        readings.emplace(monitorKey("disk", drive.key, "active"), drive.activePercent);
+        completeRead &= drive.readBytes.has_value();
+        completeWrite &= drive.writeBytes.has_value();
+        totalRead += drive.readBytes.value_or(0);
+        totalWrite += drive.writeBytes.value_or(0);
+    }
+    readings.emplace("disk/total/read", completeRead ? legion::Value{totalRead / MiB} : legion::Value{});
+    readings.emplace("disk/total/write", completeWrite ? legion::Value{totalWrite / MiB} : legion::Value{});
+    for (const auto &process : system.processes) {
+        const auto key = processKey(process.id);
+        readings.emplace(key + "/cpu", process.cpuPercent);
+        readings.emplace(key + "/ram", divide(process.memoryBytes, MiB));
+    }
+    history.record(time, readings);
+}
+
+MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
+{
+    setWidgetResizable(true);
+    setFrameShape(QFrame::NoFrame);
+    auto *content = new QWidget;
+    body_ = new QVBoxLayout(content);
+    body_->setContentsMargins(24, 16, 24, 22);
+    body_->setSpacing(12);
+    body_->addStretch();
+    setWidget(content);
+}
+
+CpuPage::CpuPage(const LiveHistory &history)
+{
+    auto *overview = card(*body_);
+    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}}, 100);
+    total_->setKeys({"cpu/total"});
+    overview->addWidget(total_);
+    summary_ = label(tr("Waiting for CPU readings"), "reading");
+    overview->addWidget(summary_);
+    auto *threads = card(*body_, tr("Logical CPUs"));
+    selection_ = label(tr("Choose a logical CPU to expand its history"));
+    threads->addWidget(selection_);
+    cores_ = new QGridLayout;
+    cores_->setSpacing(6);
+    threads->addLayout(cores_);
+    detail_ = new LiveGraph(history, tr("Selected logical CPU"), {{tr("Utilization"), "%"}}, 100);
+    threads->addWidget(detail_);
+    detail_->hide();
+}
+
+void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators,
+                             const legion::SystemSample &system)
+{
+    total_->refresh();
+    summary_->setText(tr("Average clock  %1     ·     Temperature  %2")
+        .arg(displayMetric(indicators.cpuClockMHz ? legion::Value{indicators.cpuClockMHz->used} : legion::Value{}, "MHz"),
+             displayMetric(availableValue(snapshot[legion::CpuTemperature]), "°C")));
+    std::set<unsigned> present;
+    bool rearrange = false;
+    for (const auto &[id, usage] : indicators.cores) {
+        present.insert(id);
+        const auto [it, inserted] = buttons_.try_emplace(id, nullptr);
+        if (inserted) {
+            auto *button = new QToolButton;
+            button->setCheckable(true);
+            button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            button->setCursor(Qt::PointingHandCursor);
+            it->second = button;
+            connect(button, &QToolButton::clicked, this, [this, id](bool checked) {
+                selected_ = checked ? std::optional{id} : std::nullopt;
+                for (const auto &[core, control] : buttons_)
+                    control->setChecked(selected_ == core);
+                selection_->setText(checked ? tr("CPU %1 history").arg(id)
+                                            : tr("Choose a logical CPU to expand its history"));
+                detail_->setKeys(checked ? QStringList{QStringLiteral("cpu/%1").arg(id)} : QStringList{});
+                detail_->setVisible(checked);
+            });
+            rearrange = true;
+        }
+        auto &button = *it->second;
+        const auto clock = system.coreClockMHz.find(id);
+        const auto load = usage.status == legion::Status::Available ? displayMetric(usage.value, "%") : tr("—");
+        const auto frequency = clock != system.coreClockMHz.end() ? displayMetric(clock->second, "MHz") : tr("— MHz");
+        button.setText(tr("CPU %1  ·  %2\n%3").arg(id).arg(load, frequency));
+        button.setAccessibleName(tr("CPU %1, %2, %3").arg(id).arg(load, frequency));
+    }
+    for (auto it = buttons_.begin(); it != buttons_.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        delete it->second;
+        it = buttons_.erase(it);
+        rearrange = true;
+    }
+    if (selected_ && !present.contains(*selected_)) {
+        selected_.reset();
+        detail_->setKeys({});
+        detail_->hide();
+    }
+    if (!selected_)
+        selection_->setText(present.empty() ? tr("No logical CPU readings")
+                                           : tr("Choose a logical CPU to expand its history"));
+    if (rearrange)
+        placeCpus(columns_);
+    detail_->refresh();
+}
+
+void CpuPage::resizeEvent(QResizeEvent *event)
+{
+    MonitorPage::resizeEvent(event);
+    const int columns = qBound(2, (viewport()->width() - 90) / 122, 8);
+    if (cores_ && columns_ != columns)
+        placeCpus(columns);
+}
+
+void CpuPage::placeCpus(int columns)
+{
+    columns_ = columns;
+    for (int column = 0; column < 8; ++column)
+        cores_->setColumnStretch(column, column < columns ? 1 : 0);
+    int i = 0;
+    for (const auto &[id, button] : buttons_) {
+        cores_->removeWidget(button);
+        cores_->addWidget(button, i / columns, i % columns);
+        ++i;
+    }
+}
+
+MemoryPage::MemoryPage(const LiveHistory &history)
+{
+    auto *memory = card(*body_);
+    values_ = details(*memory, std::array{tr("RAM used"), tr("RAM available"), tr("RAM total"), tr("RAM cache"),
+                                         tr("Swap used"), tr("Swap free"), tr("Swap total")});
+    ram_ = new LiveGraph(history, tr("RAM history"), {{tr("Used RAM"), "GiB"}});
+    ram_->setKeys({"ram/used"});
+    swap_ = new LiveGraph(history, tr("Swap history"), {{tr("Used swap"), "GiB"}});
+    swap_->setKeys({"swap/used"});
+    card(*body_)->addWidget(ram_);
+    card(*body_)->addWidget(swap_);
+}
+
+void MemoryPage::updateReadings(const legion::Indicators &indicators, const legion::SystemSample &system)
+{
+    const auto ram = indicators.ramGiB;
+    const auto swap = indicators.swapGiB;
+    const std::array values{
+        ram ? legion::Value{ram->used} : legion::Value{}, divide(system.availableMemory, GiB),
+        ram ? legion::Value{ram->total} : legion::Value{}, divide(system.cachedMemory, GiB),
+        swap ? legion::Value{swap->used} : legion::Value{},
+        swap ? legion::Value{swap->total - swap->used} : legion::Value{},
+        swap ? legion::Value{swap->total} : legion::Value{}
+    };
+    for (std::size_t i = 0; i < values.size(); ++i)
+        values_[i]->setText(i >= 4 && swap && swap->total == 0 ? tr("Swap is disabled")
+                                                             : displayMetric(values[i], "GiB"));
+    ram_->refresh();
+    swap_->refresh();
+}
+
+GraphicsPage::GraphicsPage(const LiveHistory &history) : history_(history)
+{
+    empty_ = label(tr("Waiting for GPU discovery"));
+    body_->insertWidget(0, empty_);
+}
+
+void GraphicsPage::updateReadings(const legion::Indicators &indicators)
+{
+    std::set<std::string> present;
+    empty_->setVisible(indicators.gpus.empty());
+    empty_->setText(tr("No graphics devices detected"));
+    for (const auto &gpu : indicators.gpus) {
+        present.insert(gpu.address);
+        const auto address = text(gpu.address);
+        const auto [it, inserted] = cards_.try_emplace(gpu.address);
+        auto &view = it->second;
+        if (inserted) {
+            auto *layout = card(*body_);
+            view.widget = layout->parentWidget();
+            view.title = label({}, "panelTitle");
+            layout->addWidget(view.title);
+            view.state = label({});
+            layout->addWidget(view.state);
+            view.details = details(*layout, std::array{tr("VRAM"), tr("Shared memory"), tr("Graphics clock"),
+                                                        tr("Temperature"), tr("Power draw")});
+            view.load = new LiveGraph(history_, tr("GPU utilization"), {{tr("Usage"), "%"}}, 100);
+            view.load->setKeys({monitorKey("gpu", gpu.address, "usage")});
+            layout->addWidget(view.load);
+        }
+        view.title->setText(gpu.name.empty() ? address : text(gpu.name));
+        const bool suspended = gpu.runtime == "suspended";
+        view.state->setText(suspended ? tr("%1  ·  Suspended").arg(address) :
+                           tr("%1  ·  Runtime state %2").arg(address, gpu.runtime.empty() ? tr("unavailable") : text(gpu.runtime)));
+        const std::array values{
+            displayCapacity(gpu.vram, "GiB"), displayCapacity(gpu.sharedMemory, "GiB"),
+            displayMetric(gpu.clockMHz ? legion::Value{gpu.clockMHz->used} : legion::Value{}, "MHz"),
+            displayMetric(availableValue(gpu.temperature), "°C"), displayMetric(availableValue(gpu.watts), "W")
+        };
+        for (std::size_t i = 0; i < values.size(); ++i)
+            view.details[i]->setText(values[i]);
+        view.load->refresh();
+    }
+    for (auto it = cards_.begin(); it != cards_.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        delete it->second.widget;
+        it = cards_.erase(it);
+    }
+}
+
+NetworkMonitorPage::NetworkMonitorPage(const LiveHistory &history, bool simulated)
+{
+    auto *status = card(*body_, tr("Connection and Wi-Fi radio"));
+    status->addWidget(makeNetworkPage(simulated));
+    auto *interface = card(*body_);
+    interfaces_ = deviceSelector(*interface, tr("Interface"));
+    details_ = label(tr("Waiting for interface discovery"), "reading");
+    interface->addWidget(details_);
+    traffic_ = new LiveGraph(history, tr("Measured throughput"), {{tr("Download"), "MiB/s"}, {tr("Upload"), "MiB/s"}});
+    interface->addWidget(traffic_);
+    connect(interfaces_, &QComboBox::currentIndexChanged, this, [this] { showInterface(); });
+}
+
+void NetworkMonitorPage::updateReadings(const legion::SystemSample &system)
+{
+    networks_ = system.networks;
+    std::ranges::sort(networks_, {}, &legion::NetworkSample::name);
+    updateChoices(*interfaces_, networks_);
+    showInterface();
+}
+
+void NetworkMonitorPage::showInterface()
+{
+    const auto index = interfaces_->currentIndex();
+    traffic_->setVisible(index >= 0);
+    if (index < 0) {
+        details_->setText(tr("No Wi-Fi or Ethernet interfaces detected"));
+        traffic_->setKeys({});
+        return;
+    }
+    const auto &net = networks_.at(index);
+    auto description = tr("%1  ·  %2\nNegotiated link speed  %3")
+        .arg(net.wireless ? tr("Wi-Fi") : tr("Ethernet"), interfaceState(net.state), displayMetric(net.linkMbps, "Mb/s"));
+    if (net.wireless)
+        description += tr("\nSignal strength  %1").arg(net.signalDbm ? displayMetric(net.signalDbm, "dBm")
+                                                                     : displayMetric(net.signalPercent, "%"));
+    details_->setText(description);
+    traffic_->setKeys({monitorKey("net", net.key, "rx"), monitorKey("net", net.key, "tx")});
+    traffic_->refresh();
+}
+
+StoragePage::StoragePage(const LiveHistory &history)
+{
+    auto *drive = card(*body_);
+    drives_ = deviceSelector(*drive, tr("Physical drive"));
+    details_ = label(tr("Waiting for drive discovery"), "reading");
+    drive->addWidget(details_);
+    traffic_ = new LiveGraph(history, tr("Drive throughput"), {{tr("Read"), "MiB/s"}, {tr("Write"), "MiB/s"}});
+    operations_ = new LiveGraph(history, tr("I/O operations"), {{tr("Reads"), "ops/s"}, {tr("Writes"), "ops/s"}});
+    active_ = new LiveGraph(history, tr("Active time"), {{tr("Busy"), "%"}}, 100);
+    drive->addWidget(traffic_);
+    drive->addWidget(operations_);
+    drive->addWidget(active_);
+    aggregate_ = new LiveGraph(history, tr("All physical drives"), {{tr("Read"), "MiB/s"}, {tr("Write"), "MiB/s"}});
+    aggregate_->setKeys({"disk/total/read", "disk/total/write"});
+    card(*body_)->addWidget(aggregate_);
+    auto *mounts = card(*body_, tr("Mounted volumes"));
+    volumes_ = new QTableWidget(0, 4);
+    volumes_->setAccessibleName(tr("Mounted volume space"));
+    volumes_->setHorizontalHeaderLabels({tr("Mount point"), tr("Used"), tr("Available"), tr("Total")});
+    volumes_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    volumes_->verticalHeader()->hide();
+    volumes_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    volumes_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    volumes_->horizontalHeader()->setDefaultSectionSize(96);
+    volumes_->setMinimumHeight(160);
+    volumes_->setAlternatingRowColors(true);
+    mounts->addWidget(volumes_);
+    connect(drives_, &QComboBox::currentIndexChanged, this, [this] { showDrive(); });
+}
+
+void StoragePage::updateReadings(const legion::SystemSample &system)
+{
+    devices_ = system.drives;
+    std::ranges::sort(devices_, {}, &legion::DriveSample::name);
+    updateChoices(*drives_, devices_);
+    showDrive();
+    aggregate_->setVisible(!devices_.empty());
+    aggregate_->refresh();
+
+    volumes_->setRowCount(system.volumes.empty() ? 1 : int(system.volumes.size()));
+    if (system.volumes.empty()) {
+        volumes_->clearContents();
+        volumes_->setItem(0, 0, new QTableWidgetItem(tr("No local volumes")));
+    }
+    for (std::size_t i = 0; i < system.volumes.size(); ++i) {
+        const auto &volume = system.volumes[i];
+        const std::array values{text(volume.path), displayMetric(divide(volume.used, GiB), "GiB"),
+                                displayMetric(divide(volume.available, GiB), "GiB"),
+                                displayMetric(divide(volume.total, GiB), "GiB")};
+        for (std::size_t j = 0; j < values.size(); ++j) {
+            auto *item = volumes_->item(int(i), int(j));
+            if (!item) {
+                item = new QTableWidgetItem;
+                volumes_->setItem(int(i), int(j), item);
+            }
+            item->setText(values[j]);
+            if (j == 0)
+                item->setToolTip(text(volume.source));
+        }
+    }
+}
+
+void StoragePage::showDrive()
+{
+    const auto index = drives_->currentIndex();
+    for (auto *graph : {traffic_, operations_, active_})
+        graph->setVisible(index >= 0);
+    if (index < 0) {
+        details_->setText(tr("No physical drives detected"));
+        return;
+    }
+    const auto &drive = devices_.at(index);
+    details_->setText(drive.model.empty() ? text(drive.name) : tr("%1  ·  %2").arg(text(drive.name), text(drive.model)));
+    const auto key = [&](const char *metric) { return monitorKey("disk", drive.key, metric); };
+    traffic_->setKeys({key("read"), key("write")});
+    operations_->setKeys({key("reads"), key("writes")});
+    active_->setKeys({key("active")});
+    for (auto *graph : {traffic_, operations_, active_})
+        graph->refresh();
+}

@@ -2,7 +2,8 @@
 #include "dashboard.h"
 #include "console_navigation.h"
 #include "desktop_pages.h"
-#include "network_page.h"
+#include "monitor_pages.h"
+#include "process_page.h"
 #include "control/charging.h"
 #include "control/charging_bus.h"
 #include "history.h"
@@ -19,6 +20,7 @@
 #include <QFormLayout>
 #include <QClipboard>
 #include <QDir>
+#include <QDateTime>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -85,6 +87,8 @@ struct DashboardSample {
     std::optional<PowerStatus> power;
     unsigned powerRevision = 0;
     legion::Indicators indicators;
+    legion::SystemSample system;
+    qint64 sampledAt = 0;
 };
 
 QDBusMessage hardwareCall(const QString &method)
@@ -156,7 +160,7 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QObject::tr("Read-only Lenovo Legion and LOQ telemetry"));
+    parser.setApplicationDescription(QObject::tr("Linux system monitor and Lenovo Legion and LOQ controls"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption simulate("simulate", "Simulator scenario: normal, limited, timeout, or no-igpu.",
@@ -203,14 +207,27 @@ int main(int argc, char **argv)
     }
 
     QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
+    LiveHistory monitorHistory;
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
 
     const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode) : QString();
-    auto *dashboard = new Dashboard(source);
+    auto *dashboard = new Dashboard(source, monitorHistory);
     auto *navigation = new ConsoleNavigation;
     window.setCentralWidget(navigation);
     navigation->addPage(dashboard, QObject::tr("Overview"), "overview", false);
+    auto *cpu = new CpuPage(monitorHistory);
+    auto *memory = new MemoryPage(monitorHistory);
+    auto *graphics = new GraphicsPage(monitorHistory);
+    auto *processes = new ProcessPage(monitorHistory, simulated);
+    auto *network = new NetworkMonitorPage(monitorHistory, simulated);
+    auto *storage = new StoragePage(monitorHistory);
+    navigation->addPage(cpu, QObject::tr("CPU"), "cpu");
+    navigation->addPage(memory, QObject::tr("Memory"), "memory");
+    navigation->addPage(graphics, QObject::tr("GPU"), "graphics");
+    navigation->addPage(processes, QObject::tr("Processes"), "processes");
+    navigation->addPage(network, QObject::tr("Network"), "network");
+    navigation->addPage(storage, QObject::tr("Storage"), "storage");
     auto *powerPage = new QScrollArea;
     powerPage->setWidgetResizable(true);
     powerPage->setFrameShape(QFrame::NoFrame);
@@ -233,11 +250,8 @@ int main(int argc, char **argv)
                      [navigation, powerIndex] { navigation->showPage(powerIndex); });
     QObject::connect(dashboard->fansShortcut(), &QPushButton::clicked, navigation,
                      [navigation, fansIndex] { navigation->showPage(fansIndex); });
-    auto *graphics = new GraphicsPage(navigation);
-    navigation->addPage(graphics, QObject::tr("Graphics"), "graphics");
     navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display & Lighting"), "display");
     navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio");
-    navigation->addPage(makeNetworkPage(simulated), QObject::tr("Network"), "network");
     auto *history = new HistoryPage(simulated, navigation);
     navigation->addPage(history, QObject::tr("History"), "history");
 
@@ -314,6 +328,7 @@ int main(int argc, char **argv)
     settingsForm->addRow(QObject::tr("Overview panels"), panelOptions);
     navigation->addPage(preferences, QObject::tr("Settings"), "settings");
     legion::LinuxTelemetry linuxTelemetry;
+    legion::SystemMonitor systemMonitor;
     unsigned tick = 0;
     QFutureWatcher<DashboardSample> watcher;
     bool polling = false;
@@ -335,6 +350,13 @@ int main(int argc, char **argv)
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         auto &sample = latestSample.emplace(watcher.result());
         history->record(sample.telemetry);
+        recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
+        dashboard->refreshGraphs();
+        cpu->updateReadings(sample.telemetry, sample.indicators, sample.system);
+        memory->updateReadings(sample.indicators, sample.system);
+        processes->updateReadings(sample.system);
+        network->updateReadings(sample.system);
+        storage->updateReadings(sample.system);
         if (sample.power && sample.powerRevision == powerRevision) {
             power = *sample.power;
             fans->updateProfile(power.profile);
@@ -363,10 +385,13 @@ int main(int argc, char **argv)
                 const auto currentTick = tick++;
                 DashboardSample sample;
                 sample.powerRevision = revision;
+                sample.sampledAt = QDateTime::currentMSecsSinceEpoch();
                 if (simulated) {
                     sample.telemetry = legion::simulate(currentTick, scenario);
                     sample.indicators = legion::simulateIndicators(currentTick, scenario);
+                    sample.system = legion::simulateSystem(currentTick, scenario);
                 } else {
+                    sample.system = systemMonitor.sample();
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
                     legion::sampleActiveNvidia(sample.indicators);
                 }

@@ -11,5 +11,10 @@
     <file alias="history.svg">tabs/history.svg</file>
     <file alias="diagnostics.svg">tabs/diagnostics.svg</file>
     <file alias="settings.svg">tabs/settings.svg</file>
+    <file alias="cpu.svg">tabs/cpu.svg</file>
+    <file alias="memory.svg">tabs/memory.svg</file>
+    <file alias="processes.svg">tabs/processes.svg</file>
+    <file alias="storage.svg">tabs/storage.svg</file>
+    <file alias="chevron.svg">tabs/chevron.svg</file>
   </qresource>
 </RCC>

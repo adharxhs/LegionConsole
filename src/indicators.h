@@ -24,6 +24,7 @@ struct GpuIndicators {
     std::string runtime;
     Reading temperature{Status::Missing};
     Reading watts{Status::Missing};
+    std::optional<Capacity> sharedMemory;
 };
 
 struct BatteryIndicators {

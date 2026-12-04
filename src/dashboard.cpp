@@ -1,4 +1,5 @@
 #include "dashboard.h"
+#include "live_graph.h"
 
 #include <QFrame>
 #include <QGridLayout>
@@ -200,32 +201,6 @@ std::optional<double> fraction(legion::Reading reading, std::optional<double> ma
     return reading.value / *maximum;
 }
 
-void updateCoreCell(QLabel &cell, unsigned index, legion::Reading usage)
-{
-    const auto name = QObject::tr("CPU %1").arg(index);
-    const auto detail = format(usage, "%");
-    const bool available = usage.status == legion::Status::Available;
-    const auto percent = available ? QString::number(qRound(usage.value)) + '%' : QStringLiteral("—");
-    cell.setText(QStringLiteral("%1\n%2").arg(name, percent));
-    cell.setAccessibleName(name);
-    cell.setAccessibleDescription(detail);
-    cell.setToolTip(QObject::tr("%1 · %2").arg(name, detail));
-
-    const auto palette = cell.window()->palette();
-    const auto base = palette.color(QPalette::Window);
-    const auto accent = palette.color(QPalette::Highlight);
-    const double intensity = available ? 0.08 + std::clamp(usage.value, 0.0, 100.0) * 0.0024 : 0;
-    const auto blend = [intensity](int background, int highlight) {
-        return qRound(background + (highlight - background) * intensity);
-    };
-    const QColor fill(blend(base.red(), accent.red()), blend(base.green(), accent.green()),
-                      blend(base.blue(), accent.blue()));
-    const auto style = QStringLiteral("background: %1; color: %2; border-radius: 2px; padding: 4px 3px;")
-        .arg(fill.name(), palette.color(QPalette::Text).name());
-    if (cell.styleSheet() != style)
-        cell.setStyleSheet(style);
-}
-
 void setTemperature(QLabel &label, legion::Reading value)
 {
     label.setText(format(value, QObject::tr(" °C")));
@@ -245,7 +220,7 @@ void setTemperature(QLabel &label, legion::Reading value)
 
 }
 
-Dashboard::Dashboard(const QString &source, QWidget *parent)
+Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget *parent)
     : QWidget(parent)
 {
     auto *outer = new QVBoxLayout(this);
@@ -272,24 +247,21 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     panelsLayout_->setSpacing(14);
     layout->addLayout(panelsLayout_);
 
-    auto *compute = panel();
-    compute->addWidget(label(tr("CPU & memory"), "panelTitle"));
-    auto *summary = new QHBoxLayout;
-    cpu_ = new Gauge(tr("CPU usage"), true);
-    ram_ = new Gauge(tr("RAM usage"), true);
-    summary->addWidget(cpu_, 1);
-    summary->addWidget(ram_, 1);
-    compute->addLayout(summary);
-    compute->addWidget(label(tr("CPU threads"), "secondary"));
-    coresLayout_ = new QGridLayout;
-    coresLayout_->setSpacing(4);
-    compute->addLayout(coresLayout_);
-    clock_ = new ReadingBar(tr("Average CPU clock"), tr("MHz"));
-    swap_ = new ReadingBar(tr("Swap"), tr("GiB"));
-    compute->addStretch();
-    compute->addWidget(clock_);
-    compute->addWidget(swap_);
-    panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = compute->parentWidget();
+    auto *resources = new QWidget;
+    resourceGraphs_ = new QBoxLayout(QBoxLayout::LeftToRight, resources);
+    resourceGraphs_->setContentsMargins(0, 0, 0, 0);
+    resourceGraphs_->setSpacing(14);
+    auto *cpuCard = panel();
+    cpu_ = new LiveGraph(history, tr("Overall CPU usage"), {{tr("Utilization"), "%"}}, 100, true);
+    cpu_->setKeys({"cpu/total"});
+    cpuCard->addWidget(cpu_);
+    resourceGraphs_->addWidget(cpuCard->parentWidget(), 1);
+    auto *ramCard = panel();
+    ram_ = new LiveGraph(history, tr("RAM usage"), {{tr("Used RAM"), "%"}}, 100, true);
+    ram_->setKeys({"ram/percent"});
+    ramCard->addWidget(ram_);
+    resourceGraphs_->addWidget(ramCard->parentWidget(), 1);
+    panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
     auto *thermal = panel();
     fansShortcut_ = addPanelHeading(*thermal, tr("Thermals"), tr("Fan curve →"));
@@ -335,6 +307,9 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     battery_ = addTile(*powerSummary, tr("Battery charge"), "metricValue");
     profile_ = addTile(*powerSummary, tr("Power profile"), "metricValue");
     power->addLayout(powerSummary);
+    batteryDetail_ = label({}, "secondary");
+    batteryDetail_->setWordWrap(true);
+    power->addWidget(batteryDetail_);
     power->addStretch();
     conservation_ = reading(tr("Conservation"));
     addRow(*power, tr("Conservation"), conservation_);
@@ -354,40 +329,18 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
 void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
 {
     using enum legion::Status;
-    const auto cpu = snapshot[legion::CpuUsage];
-    cpu_->setValue(format(cpu, "%"), fraction(cpu));
-    if (const auto ram = indicators.ramGiB; ram && ram->total > 0) {
-        ram_->setValue(tr("%1 / %2 GiB").arg(ram->used, 0, 'g', 3).arg(ram->total, 0, 'g', 3),
-                       ram->used / ram->total);
-    } else {
-        ram_->setValue(tr("Unavailable"), {});
-    }
-
-    const bool coreCountChanged = cores_.size() != indicators.cores.size();
-    while (cores_.size() > indicators.cores.size()) {
-        delete cores_.back();
-        cores_.pop_back();
-    }
-    for (std::size_t i = 0; i < indicators.cores.size(); ++i) {
-        const auto &[index, usage] = indicators.cores[i];
-        if (i == cores_.size()) {
-            auto *cell = label(QString(), "coreCell");
-            cell->setAlignment(Qt::AlignCenter);
-            coresLayout_->addWidget(cell, int(i) / coreColumns_, int(i) % coreColumns_);
-            cores_.push_back(cell);
-        }
-        updateCoreCell(*cores_[i], index, usage);
-    }
-
-    if (coreCountChanged)
-        arrangeCoreCells();
-
-    clock_->setValue(indicators.cpuClockMHz);
-    const bool swapDisabled = indicators.swapGiB && indicators.swapGiB->total == 0;
-    swap_->setValue(indicators.swapGiB, swapDisabled ? tr("Disabled") : tr("Unavailable"));
     setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
     setTemperature(*gpuTemperature_, indicators.gpuTemperature);
     battery_->setText(format(snapshot[legion::Battery], "%"));
+    QStringList batteryDetails;
+    if (!indicators.battery.status.empty())
+        batteryDetails.append(QString::fromStdString(indicators.battery.status));
+    if (indicators.battery.externalPower)
+        batteryDetails.append(*indicators.battery.externalPower ? tr("On AC power") : tr("On battery power"));
+    if (snapshot[legion::BatteryTemperature].status == Available)
+        batteryDetails.append(format(snapshot[legion::BatteryTemperature], tr(" °C")));
+    batteryDetail_->setText(batteryDetails.join(QStringLiteral("  ·  ")));
+    batteryDetail_->setVisible(!batteryDetails.isEmpty());
 
     constexpr std::array fanMetrics{legion::FanSpeed, legion::SecondFanSpeed, legion::ThirdFanSpeed};
     for (std::size_t i = 0; i < fans_.size(); ++i) {
@@ -419,25 +372,17 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *heading = label(name, "reading");
             heading->setWordWrap(true);
             group->addWidget(heading);
-            auto *metrics = new QBoxLayout(QBoxLayout::LeftToRight);
-            metrics->setSpacing(8);
-            group->addLayout(metrics, 1);
-            auto *usage = new Gauge(tr("GPU usage"));
-            auto *bars = new QVBoxLayout;
-            auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
-            auto *vram = new ReadingBar(tr("VRAM"), tr("GiB"), true);
-            bars->addWidget(clock);
-            bars->addWidget(vram);
-            metrics->addWidget(usage, 1);
-            metrics->addLayout(bars, 2);
-            gpus_.push_back({container, metrics, heading, usage, clock, vram});
+            auto *usage = new Gauge(tr("GPU usage"), true);
+            group->addWidget(usage);
+            auto *vram = new ReadingBar(tr("GPU memory"), tr("GiB"), true);
+            group->addWidget(vram);
+            gpus_.push_back({container, heading, usage, vram});
         }
         auto &view = gpus_[i];
         view.name->setText(name);
         view.name->setToolTip(address);
         view.usage->setValue(gpu.runtime == "suspended" ? tr("Suspended") : format(gpu.usage, "%"), fraction(gpu.usage));
-        view.clock->setValue(gpu.clockMHz);
-        view.vram->setValue(gpu.vram);
+        view.vram->setValue(gpu.vram ? gpu.vram : gpu.sharedMemory);
     }
     if (gpuCountChanged)
         arrangeGraphics();
@@ -445,13 +390,12 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
 
 void Dashboard::arrangeGraphics()
 {
-    const int columns = gpus_.size() > 1 ? 2 : 1;
+    const int columns = gpus_.size() > 1 && width() >= 940 ? 2 : 1;
     graphicsDevices_->setColumnStretch(0, 1);
     graphicsDevices_->setColumnStretch(1, columns == 2 ? 1 : 0);
     for (std::size_t i = 0; i < gpus_.size(); ++i) {
         auto &view = gpus_[i];
         graphicsDevices_->removeWidget(view.container);
-        view.metrics->setDirection(columns == 2 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         graphicsDevices_->addWidget(view.container, int(i) / columns, int(i) % columns);
     }
 }
@@ -462,11 +406,9 @@ void Dashboard::resizeEvent(QResizeEvent *event)
     const bool stacked = event->size().width() < 650;
     if (stacked != stacked_)
         arrangePanels(stacked);
-    const int columns = event->size().width() < 620 ? 4 : event->size().width() < 780 ? 6 : 8;
-    if (columns != coreColumns_) {
-        coreColumns_ = columns;
-        arrangeCoreCells();
-    }
+    resourceGraphs_->setDirection(event->size().width() < 580 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    if ((event->oldSize().width() < 940) != (event->size().width() < 940))
+        arrangeGraphics();
 }
 
 void Dashboard::arrangePanels(bool stacked)
@@ -476,21 +418,17 @@ void Dashboard::arrangePanels(bool stacked)
         panelsLayout_->removeWidget(panel);
     panelsLayout_->setColumnStretch(0, 1);
     panelsLayout_->setColumnStretch(1, stacked ? 0 : 1);
-    constexpr std::array order{OverviewPanel::Processor, OverviewPanel::Graphics,
-                               OverviewPanel::Thermals, OverviewPanel::Power};
-    const int columns = stacked ? 1 : 2;
-    for (std::size_t i = 0; i < order.size(); ++i)
-        panelsLayout_->addWidget(panels_[static_cast<std::size_t>(order[i])], int(i) / columns, int(i) % columns);
+    const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
+    panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0, 1, stacked ? 1 : 2);
+    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), 1, 0);
+    panelsLayout_->addWidget(widget(OverviewPanel::Graphics), stacked ? 2 : 1, stacked ? 0 : 1);
+    panelsLayout_->addWidget(widget(OverviewPanel::Power), stacked ? 3 : 2, 0);
 }
 
-void Dashboard::arrangeCoreCells()
+void Dashboard::refreshGraphs()
 {
-    for (int column = 0; column < 8; ++column)
-        coresLayout_->setColumnStretch(column, column < coreColumns_ ? 1 : 0);
-    for (std::size_t i = 0; i < cores_.size(); ++i) {
-        coresLayout_->removeWidget(cores_[i]);
-        coresLayout_->addWidget(cores_[i], int(i) / coreColumns_, int(i) % coreColumns_);
-    }
+    cpu_->refresh();
+    ram_->refresh();
 }
 
 void Dashboard::updatePower(const QString &profile, const QString &conservation)
@@ -576,6 +514,16 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QLabel#secondary { color: @muted; }
         QLabel#reading { font-weight: 600; }
         QLabel#metricValue { font-size: 13pt; font-weight: 700; }
+        QLabel#monitorHeadline { font-size: 27pt; font-weight: 700; }
+        QLabel#graphLegend { color: @muted; }
+        QTreeWidget, QTableWidget { background: @base; alternate-background-color: @alternate; }
+        QHeaderView::section { background: @alternate; color: @text; padding: 5px; border: 0; }
+        QToolButton {
+            background: @alternate; border: 1px solid @mid; border-radius: 6px; padding: 5px 6px;
+        }
+        QToolButton:hover { background: @button; }
+        QToolButton:focus, QToolButton:checked { border: 1px solid @accent; }
+        QToolButton:checked { background: @button; }
         QLabel#temperatureValue { font-size: 16pt; font-weight: 700; }
         QFrame#telemetryTile { background: @alternate; border-radius: 8px; }
 
@@ -620,14 +568,19 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QPushButton#historySeries:hover { background: @button; }
         QPushButton#historySeries:focus { border-color: @accent; }
 
-        QPlainTextEdit, QComboBox, QSpinBox {
+        QPlainTextEdit, QLineEdit, QComboBox, QSpinBox {
             background: @base;
             color: @text;
             border: 1px solid @mid;
             border-radius: 7px;
             padding: 6px 9px;
         }
-        QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
+        QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
+        QComboBox { padding-right: 24px; }
+        QComboBox::drop-down { width: 23px; border-left: 1px solid @mid; }
+        QComboBox::down-arrow { image: url(:/icons/chevron.svg); width: 12px; height: 12px; }
+        QComboBox QAbstractItemView { background: @base; selection-background-color: @accent;
+                                     selection-color: @highlightedText; padding: 4px; }
         QProgressBar { border: 0; background: @mid; border-radius: 3px; }
         QProgressBar::chunk { background: @accent; border-radius: 3px; }
         QScrollBar { background: @window; border: 0; }

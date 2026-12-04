@@ -5,6 +5,8 @@
 #include <QWidget>
 
 class Gauge;
+class LiveGraph;
+class LiveHistory;
 class QGridLayout;
 class QBoxLayout;
 class QLabel;
@@ -18,7 +20,8 @@ enum class OverviewPanel : std::size_t { Processor, Thermals, Graphics, Power, C
 
 class Dashboard final : public QWidget {
 public:
-    explicit Dashboard(const QString &source, QWidget *parent = nullptr);
+    Dashboard(const QString &source, const LiveHistory &history, QWidget *parent = nullptr);
+    void refreshGraphs();
     void updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators);
     void updatePower(const QString &profile, const QString &conservation);
     QPushButton *conservationButton() const;
@@ -31,36 +34,30 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void arrangeCoreCells();
     void arrangePanels(bool stacked);
     void arrangeGraphics();
 
     struct GpuView {
         QWidget *container;
-        QBoxLayout *metrics;
         QLabel *name;
         Gauge *usage;
-        ReadingBar *clock;
         ReadingBar *vram;
     };
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     QGridLayout *panelsLayout_;
     bool stacked_ = false;
-    Gauge *cpu_;
-    Gauge *ram_;
+    QBoxLayout *resourceGraphs_;
+    LiveGraph *cpu_;
+    LiveGraph *ram_;
     std::array<Gauge *, 3> fans_;
-    QGridLayout *coresLayout_;
-    std::vector<QLabel *> cores_;
-    int coreColumns_ = 8;
     QGridLayout *graphicsDevices_;
     QLabel *graphicsEmpty_;
     std::vector<GpuView> gpus_;
-    ReadingBar *clock_;
-    ReadingBar *swap_;
     QLabel *cpuTemperature_;
     QLabel *gpuTemperature_;
     QLabel *battery_;
+    QLabel *batteryDetail_;
     QLabel *profile_;
     QLabel *conservation_;
     QPushButton *conservationAction_;

@@ -1,0 +1,105 @@
+#pragma once
+
+#include "live_graph.h"
+
+#include <QScrollArea>
+
+class QComboBox;
+class QGridLayout;
+class QLabel;
+class QTableWidget;
+class QToolButton;
+class QVBoxLayout;
+
+QString monitorKey(const char *category, const std::string &device, const char *metric);
+QString processKey(legion::ProcessId id);
+void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
+                          const legion::Indicators &indicators, const legion::SystemSample &system);
+
+class MonitorPage : public QScrollArea {
+public:
+    explicit MonitorPage(QWidget *parent = nullptr);
+
+protected:
+    QVBoxLayout *body_;
+};
+
+class CpuPage final : public MonitorPage {
+public:
+    explicit CpuPage(const LiveHistory &history);
+    void updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators,
+                        const legion::SystemSample &system);
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
+private:
+    void placeCpus(int columns);
+    LiveGraph *total_;
+    LiveGraph *detail_;
+    QLabel *summary_;
+    QLabel *selection_;
+    QGridLayout *cores_ = nullptr;
+    std::map<unsigned, QToolButton *> buttons_;
+    std::optional<unsigned> selected_;
+    int columns_ = 3;
+};
+
+class MemoryPage final : public MonitorPage {
+public:
+    explicit MemoryPage(const LiveHistory &history);
+    void updateReadings(const legion::Indicators &indicators, const legion::SystemSample &system);
+
+private:
+    LiveGraph *ram_;
+    LiveGraph *swap_;
+    std::array<QLabel *, 7> values_;
+};
+
+class GraphicsPage final : public MonitorPage {
+public:
+    explicit GraphicsPage(const LiveHistory &history);
+    void updateReadings(const legion::Indicators &indicators);
+
+private:
+    struct Card {
+        QWidget *widget;
+        QLabel *title;
+        QLabel *state;
+        std::array<QLabel *, 5> details;
+        LiveGraph *load;
+    };
+    const LiveHistory &history_;
+    QLabel *empty_;
+    std::map<std::string, Card> cards_;
+};
+
+class NetworkMonitorPage final : public MonitorPage {
+public:
+    explicit NetworkMonitorPage(const LiveHistory &history, bool simulated);
+    void updateReadings(const legion::SystemSample &system);
+
+private:
+    void showInterface();
+    QComboBox *interfaces_;
+    QLabel *details_;
+    LiveGraph *traffic_;
+    std::vector<legion::NetworkSample> networks_;
+};
+
+class StoragePage final : public MonitorPage {
+public:
+    explicit StoragePage(const LiveHistory &history);
+    void updateReadings(const legion::SystemSample &system);
+
+private:
+    void showDrive();
+    QComboBox *drives_;
+    QLabel *details_;
+    LiveGraph *traffic_;
+    LiveGraph *operations_;
+    LiveGraph *active_;
+    LiveGraph *aggregate_;
+    QTableWidget *volumes_;
+    std::vector<legion::DriveSample> devices_;
+};
