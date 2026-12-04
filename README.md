@@ -42,7 +42,7 @@ Build the package with `rpm-build` installed.
 
 ```sh
 cpack --config build/CPackConfig.cmake -G RPM -B build/packages
-sudo dnf install ./build/packages/legion-console-*.rpm
+sudo dnf install ./build/packages/legion-console-0.2.0-*.rpm
 ```
 
 Open **Legion Console** from the application menu. The package installs the app, launcher, icon, and D-Bus-activated hardware service with its Polkit action. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.

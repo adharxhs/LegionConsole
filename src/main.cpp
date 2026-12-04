@@ -156,7 +156,7 @@ int main(int argc, char **argv)
     QApplication::setAttribute(Qt::AA_UseStyleSheetPropagationInWidgetStyles);
     QApplication app(argc, argv);
     app.setApplicationName("Legion Console");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(QStringLiteral(LEGION_CONSOLE_VERSION));
     app.setDesktopFileName("io.github.adharxhs.LegionConsole");
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
 
