@@ -78,6 +78,7 @@ public:
                 update();
             });
         }
+        updateSwatches();
     }
 
     void reload()
@@ -123,15 +124,7 @@ protected:
     void showEvent(QShowEvent *event) override
     {
         QWidget::showEvent(event);
-        updateSwatches();
         reload();
-    }
-
-    void changeEvent(QEvent *event) override
-    {
-        QWidget::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange && isVisible())
-            updateSwatches();
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
@@ -299,7 +292,7 @@ private:
 
     QPen seriesPen(std::size_t index) const
     {
-        return telemetrySeriesPen(window()->palette(), index);
+        return telemetrySeriesPen(index);
     }
 
     std::size_t closest(qint64 time) const

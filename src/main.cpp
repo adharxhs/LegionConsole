@@ -285,15 +285,6 @@ int main(int argc, char **argv)
     settingsForm->setVerticalSpacing(12);
     preferenceLayout->addWidget(settingsCard);
     preferenceLayout->addStretch();
-    auto *appearance = new QComboBox;
-    appearance->addItem(QObject::tr("Follow system"), int(ConsoleAppearance::System));
-    appearance->addItem(QObject::tr("Light"), int(ConsoleAppearance::Light));
-    appearance->addItem(QObject::tr("Dark"), int(ConsoleAppearance::Dark));
-    const int savedAppearance = settings.value("appearance/theme", int(ConsoleAppearance::Dark)).toInt();
-    const int appearanceIndex = appearance->findData(savedAppearance);
-    appearance->setCurrentIndex(appearanceIndex < 0 ? appearance->findData(int(ConsoleAppearance::Dark))
-                                                   : appearanceIndex);
-    settingsForm->addRow(QObject::tr("Appearance"), appearance);
     auto *clockFormat = new QComboBox;
     clockFormat->addItem(QObject::tr("12-hour (AM/PM)"), false);
     clockFormat->addItem(QObject::tr("24-hour"), true);
@@ -309,18 +300,7 @@ int main(int argc, char **argv)
         settings.setValue(clockSetting, use24Hour);
     });
 
-    std::optional<DashboardSample> latestSample;
-    const auto applyAppearance = [&] {
-        applyConsoleTheme(window, static_cast<ConsoleAppearance>(appearance->currentData().toInt()));
-        if (latestSample)
-            dashboard->updateReadings(latestSample->telemetry, latestSample->indicators);
-    };
-    applyAppearance();
-    QObject::connect(appearance, &QComboBox::currentIndexChanged, preferences, [&] {
-        applyAppearance();
-        if (!simulated)
-            settings.setValue("appearance/theme", appearance->currentData());
-    });
+    applyConsoleTheme(window);
 
     struct PanelPreference {
         OverviewPanel panel;
@@ -371,7 +351,7 @@ int main(int argc, char **argv)
             : conservationMessage(power.capability == "available" ? QString() : power.capability));
     };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
-        auto &sample = latestSample.emplace(watcher.result());
+        auto sample = watcher.result();
         history->record(sample.telemetry);
         recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
         dashboard->refreshGraphs();

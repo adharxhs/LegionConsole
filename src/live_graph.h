@@ -61,7 +61,6 @@ private:
     QLabel *headline_ = nullptr;
     MeterDial *dial_ = nullptr;
     std::vector<QLabel *> legends_;
-    std::vector<QLabel *> swatches_;
     LivePlot *plot_ = nullptr;
     friend class LivePlot;
 };

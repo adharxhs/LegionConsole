@@ -15,7 +15,6 @@ class QResizeEvent;
 class QVBoxLayout;
 class ReadingBar;
 
-enum class ConsoleAppearance { System, Light, Dark };
 enum class OverviewPanel : std::size_t { Processor, Thermals, Graphics, Power, Count };
 
 class Dashboard final : public QWidget {
@@ -70,4 +69,4 @@ private:
     QLabel *conservationResult_;
 };
 
-void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance);
+void applyConsoleTheme(QWidget &window);

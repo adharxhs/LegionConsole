@@ -85,7 +85,13 @@ private slots:
             const auto &[page, name] = pages[i];
             navigation->addPage(page, name, QString::fromLatin1(icons[i]), name != "Overview");
         }
-        applyConsoleTheme(window, ConsoleAppearance::Dark);
+        auto lightHostPalette = QApplication::palette();
+        lightHostPalette.setColor(QPalette::Window, Qt::white);
+        lightHostPalette.setColor(QPalette::ToolTipBase, Qt::white);
+        QApplication::setPalette(lightHostPalette);
+        applyConsoleTheme(window);
+        QCOMPARE(window.palette().color(QPalette::Window), QColor("#101216"));
+        QCOMPARE(QApplication::palette().color(QPalette::ToolTipBase), QColor("#151a21"));
         window.resize(window.minimumSize());
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));

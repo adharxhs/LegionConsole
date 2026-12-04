@@ -181,7 +181,7 @@ protected:
         painter.setClipRect(area.adjusted(-3, -3, 3, 3));
         for (qsizetype index = 0; index < graph_.keys_.size(); ++index) {
             const auto &points = graph_.history_.points(graph_.keys_[index]);
-            const auto pen = telemetrySeriesPen(colors, index);
+            const auto pen = telemetrySeriesPen(index);
             painter.setPen(pen);
             QPainterPath trace;
             std::optional<qint64> previous;
@@ -307,19 +307,24 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     legend->setVerticalSpacing(3);
     legend->setColumnStretch(1, 1);
     for (std::size_t i = 0; i < series_.size(); ++i) {
-        auto *swatch = new QLabel;
-        swatch->setFixedSize(24, 12);
-        swatches_.push_back(swatch);
-        legend->addWidget(swatch, int(i), 0);
         auto *entry = plainLabel({}, "graphLegend");
         legends_.push_back(entry);
         legend->addWidget(entry, int(i), 1);
-    }
-    if (compact)
-        for (std::size_t i = 0; i < swatches_.size(); ++i) {
-            swatches_[i]->hide();
-            legends_[i]->hide();
+        if (compact) {
+            entry->hide();
+            continue;
         }
+        auto *swatch = new QLabel;
+        swatch->setFixedSize(24, 12);
+        QPixmap stripe(24, 12);
+        stripe.fill(Qt::transparent);
+        QPainter painter(&stripe);
+        painter.setPen(telemetrySeriesPen(i));
+        painter.drawLine(0, 6, 24, 6);
+        painter.end();
+        swatch->setPixmap(stripe);
+        legend->addWidget(swatch, int(i), 0);
+    }
     layout->addLayout(legend);
     time_ = plainLabel({}, "graphInspectionTime");
     time_->setMinimumHeight(time_->fontMetrics().height());
@@ -388,13 +393,6 @@ void LiveGraph::updateLegend()
         const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
         const auto value = point != points.end() && point->time == when ? point->value : legion::Value{};
         legends_[i]->setText(tr("%1  ·  %2").arg(series_[i].name, displayMetric(value, series_[i].unit)));
-        QPixmap swatch(24, 12);
-        swatch.fill(Qt::transparent);
-        QPainter painter(&swatch);
-        painter.setPen(telemetrySeriesPen(window()->palette(), i));
-        painter.drawLine(0, 6, 24, 6);
-        painter.end();
-        swatches_[i]->setPixmap(swatch);
         if (headline_ && i == 0) {
             if (hovered_)
                 timeText += tr("  ·  %1").arg(displayMetric(value, series_[i].unit));
