@@ -21,19 +21,6 @@ ConsoleNavigation::ConsoleNavigation(QWidget *parent) : QWidget(parent)
     sidebar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(12, 18, 12, 12);
-    sidebarLayout->setSpacing(18);
-    auto *identity = new QHBoxLayout;
-    identity->setSpacing(8);
-    auto *mark = new QLabel;
-    mark->setPixmap(QIcon(QStringLiteral(":/icons/app.svg")).pixmap(QSize(32, 32), devicePixelRatioF()));
-    mark->setAlignment(Qt::AlignCenter);
-    mark->setFixedSize(32, 32);
-    identity->addWidget(mark);
-    auto *brand = new QLabel(tr("Legion Console"));
-    brand->setObjectName("consoleBrand");
-    identity->addWidget(brand, 1);
-    sidebarLayout->addLayout(identity);
-
     navigation_ = new QListWidget;
     navigation_->setObjectName("consoleNavigation");
     navigation_->setAccessibleName(tr("Console pages"));

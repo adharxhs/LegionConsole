@@ -503,7 +503,6 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QMainWindow, QScrollArea > QWidget > QWidget { background: @window; }
         QFrame#consoleSidebar, QListWidget#consoleNavigation { background: @base; }
         QFrame#consoleSidebar { border-right: 1px solid @mid; }
-        QLabel#consoleBrand { font-size: 12pt; font-weight: 700; }
         QLabel#telemetrySource { color: @status; }
         QLabel#telemetrySource {
             background: @alternate;

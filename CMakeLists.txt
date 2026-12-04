@@ -101,20 +101,27 @@ if(LEGION_BUILD_GUI)
     set(LEGION_DESKTOP_ID io.github.adharxhs.LegionConsole)
     install(FILES packaging/${LEGION_DESKTOP_ID}.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES packaging/${LEGION_DESKTOP_ID}.svg
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    set(LEGION_ICON_ROOT ${CMAKE_INSTALL_DATADIR}/icons/hicolor)
+    foreach(size IN ITEMS 16 24 32 48 64 128 256)
+        set(icon_dir ${LEGION_ICON_ROOT}/${size}x${size})
+        install(FILES assets/app-icons/${size}.png
+            DESTINATION ${icon_dir}/apps
+            RENAME ${LEGION_DESKTOP_ID}.png)
+        set(full_icon_dir ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/${size}x${size})
+        list(APPEND legion_icon_dirs ${full_icon_dir} ${full_icon_dir}/apps)
+    endforeach()
 
     set(CPACK_GENERATOR RPM)
     set(CPACK_PACKAGE_NAME legion-console)
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Linux Task Manager and control console for Lenovo Legion and LOQ laptops")
     set(CPACK_PACKAGING_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}")
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+    set(CPACK_RPM_PACKAGE_RELEASE 2)
     set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
     set(CPACK_RPM_PACKAGE_LICENSE "Unspecified")
     set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase, qt6-qtsvg, polkit")
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
-        /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable
-        /usr/share/icons/hicolor/scalable/apps /usr/share/applications
+        /usr/share/icons /usr/share/icons/hicolor ${legion_icon_dirs} /usr/share/applications
         /usr/share/dbus-1 /usr/share/dbus-1/system.d /usr/share/dbus-1/system-services
         /usr/share/polkit-1 /usr/share/polkit-1/actions /usr/libexec /usr/lib/systemd /usr/lib/systemd/system)
     include(CPack)

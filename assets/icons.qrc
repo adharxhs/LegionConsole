@@ -1,6 +1,6 @@
 <RCC>
   <qresource prefix="/icons">
-    <file alias="app.svg">../packaging/io.github.adharxhs.LegionConsole.svg</file>
+    <file alias="app.png">app-icons/256.png</file>
     <file alias="overview.svg">tabs/overview.svg</file>
     <file alias="power.svg">tabs/power.svg</file>
     <file alias="fans.svg">tabs/fans.svg</file>
