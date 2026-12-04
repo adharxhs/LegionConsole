@@ -1,6 +1,7 @@
 #include "live_graph.h"
 #include "graph_style.h"
 #include "meter_dial.h"
+#include "ui_format.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -11,6 +12,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -23,12 +25,10 @@ constexpr qint64 maxGap = 4000;
 QString axisValue(double value)
 {
     if (std::abs(value) >= 1e6)
-        return QString::number(value / 1e6, 'g', 3) + QStringLiteral("M");
+        return formatNumber(value / 1e6) + QStringLiteral("M");
     if (std::abs(value) >= 1e3)
-        return QString::number(value / 1e3, 'g', 3) + QStringLiteral("k");
-    if (std::abs(value) > 0 && std::abs(value) < 0.001)
-        return QString::number(value, 'g', 2);
-    return QString::number(value, 'g', 3);
+        return formatNumber(value / 1e3) + QStringLiteral("k");
+    return formatNumber(value);
 }
 
 QLabel *plainLabel(const QString &text, const char *name)
@@ -77,9 +77,7 @@ QString displayMetric(legion::Value value, const QString &unit)
 {
     if (!value)
         return QObject::tr("Unavailable");
-    const auto formatted = std::abs(*value) > 0 && std::abs(*value) < 0.1
-        ? QString::number(*value, 'g', 2)
-        : QString::number(*value, 'f', unit == "%" || unit == "MHz" || unit == "dBm" ? 0 : 1);
+    const auto formatted = *value > 0 && *value < 0.005 ? QStringLiteral("<0.01") : formatNumber(*value);
     return formatted
         + (unit == "%" || unit.isEmpty() ? QString() : QStringLiteral(" ")) + unit;
 }
@@ -167,13 +165,17 @@ protected:
             painter.setPen(colors.color(QPalette::Mid));
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
             painter.setPen(colors.color(QPalette::Text));
-            if (tick != 1 || area.width() > 200)
-                painter.drawText(QRectF(x - 31, area.bottom() + 4, 62, 19), Qt::AlignCenter,
-                                 tick == 2 ? tr("Now") : QDateTime::fromMSecsSinceEpoch(time).toString("HH:mm:ss"));
+            if (tick != 1 || area.width() > 240) {
+                const auto label = tick == 2 ? tr("Now")
+                    : formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(time));
+                const int labelWidth = painter.fontMetrics().horizontalAdvance(label) + 4;
+                const auto left = std::clamp(x - labelWidth / 2.0, 0.0, double(qMax(0, width() - labelWidth)));
+                painter.drawText(QRectF(left, area.bottom() + 4, labelWidth, 19), Qt::AlignCenter, label);
+            }
         }
         if (!measured) {
             painter.drawText(area.adjusted(4, 0, -4, 0), Qt::AlignCenter | Qt::TextWordWrap,
-                             end ? tr("No readings in range") : tr("Waiting for the first sample…"));
+                             end ? tr("No readings in range") : tr("Waiting for readings…"));
             return;
         }
         painter.setClipRect(area.adjusted(-3, -3, 3, 3));
@@ -281,10 +283,7 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     if (externalRange)
         range_->hide();
     range_->setAccessibleName(tr("%1 time range").arg(title));
-    range_->addItem(tr("30 s"), 30000);
-    range_->addItem(tr("1 min"), 60000);
-    range_->addItem(tr("5 min"), 300000);
-    range_->setCurrentIndex(1);
+    configureLiveTimeRanges(*range_);
     heading->addWidget(range_);
     layout->addLayout(heading);
     if (compact) {
@@ -295,6 +294,8 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
         dial_->setFixedSize(54, 45);
         meter->addWidget(dial_);
         headline_ = plainLabel(QStringLiteral("—"), "monitorHeadline");
+        headline_->setWordWrap(false);
+        headline_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         meter->addWidget(headline_, 1);
         layout->addLayout(meter);
     }
@@ -320,7 +321,8 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
             legends_[i]->hide();
         }
     layout->addLayout(legend);
-    time_ = plainLabel({}, "secondary");
+    time_ = plainLabel({}, "graphInspectionTime");
+    time_->setMinimumHeight(time_->fontMetrics().height());
     layout->addWidget(time_);
     connect(range_, &QComboBox::currentIndexChanged, this, [this] {
         hovered_.reset();
@@ -348,6 +350,20 @@ void LiveGraph::refresh()
     }
 }
 
+void LiveGraph::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!headline_)
+        return;
+    const bool compactMeter = event->size().width() < 205;
+    const QSize dialSize = compactMeter ? QSize(42, 38) : QSize(54, 45);
+    if (dial_->size() != dialSize)
+        dial_->setFixedSize(dialSize);
+    const auto fontStyle = compactMeter ? QStringLiteral("font-size: 20pt;") : QString();
+    if (headline_->styleSheet() != fontStyle)
+        headline_->setStyleSheet(fontStyle);
+}
+
 void LiveGraph::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
@@ -366,8 +382,7 @@ void LiveGraph::updateLegend()
 {
     const auto latest = history_.latestTime();
     const auto when = hovered_.value_or(latest);
-    auto timeText = !when ? tr("Waiting for data") : (hovered_ ? tr("Sample at %1") : tr("Latest sample at %1"))
-                        .arg(QDateTime::fromMSecsSinceEpoch(when).toString("HH:mm:ss"));
+    auto timeText = hovered_ ? formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(*hovered_)) : QString();
     for (std::size_t i = 0; i < series_.size(); ++i) {
         const auto &points = history_.points(keys_.value(qsizetype(i)));
         const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
@@ -401,4 +416,11 @@ void LiveGraph::setMinimumCeiling(double value)
 void LiveGraph::setTimeRangeIndex(int index)
 {
     range_->setCurrentIndex(index);
+}
+
+void configureLiveTimeRanges(QComboBox &range)
+{
+    for (const int seconds : {30, 60, 300})
+        range.addItem(formatSeconds(seconds), seconds * 1000);
+    range.setCurrentIndex(1);
 }

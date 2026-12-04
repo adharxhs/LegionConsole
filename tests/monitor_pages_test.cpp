@@ -145,6 +145,9 @@ private slots:
         network->updateReadings(current);
         storage->updateReadings(current);
         QCoreApplication::processEvents();
+        const auto *overviewScroll = overview->findChild<QScrollArea *>();
+        QVERIFY(overviewScroll);
+        QCOMPARE(overviewScroll->horizontalScrollBar()->maximum(), 0);
         const auto overviewGraphs = overview->findChildren<QLabel *>("monitorHeadline");
         QCOMPARE(overviewGraphs.size(), 2);
         QCOMPARE(overview->findChildren<QWidget *>("utilizationDial").size(), 2);

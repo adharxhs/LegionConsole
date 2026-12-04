@@ -1,4 +1,5 @@
 #include "desktop_pages.h"
+#include "ui_format.h"
 #include "desktop_controls.h"
 
 #include <QFormLayout>
@@ -329,7 +330,7 @@ public:
                 for (const auto *screen : QGuiApplication::screens()) {
                     const auto size = screen->size();
                     screens.append(tr("%1 · %2 × %3 logical pixels · %4 Hz")
-                        .arg(screen->name()).arg(size.width()).arg(size.height()).arg(screen->refreshRate(), 0, 'f', 2));
+                        .arg(screen->name()).arg(size.width()).arg(size.height()).arg(formatNumber(screen->refreshRate())));
                 }
                 info_->setPlainText(tr("Mode list unavailable. Active displays:") + "\n\n" + screens.join('\n'));
             }

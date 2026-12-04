@@ -1,5 +1,6 @@
 #include "history.h"
 #include "graph_style.h"
+#include "ui_format.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -28,9 +29,9 @@
 
 namespace {
 
-constexpr qint64 minute = 60000;
-constexpr qint64 hour = 60 * minute;
-constexpr qint64 day = 24 * hour;
+constexpr qint64 second = 1000;
+constexpr qint64 day = 86400 * second;
+constexpr qint64 historyWriteInterval = 10 * second;
 const std::array<const char *, legion::MetricCount> units{
     "%", "%", "%", "°C", "RPM", "%", "RPM", "RPM", "W", "°C", "%", "°C"
 };
@@ -228,17 +229,20 @@ protected:
         }
 
         const auto duration = end_ - start_;
-        const int divisions = area.width() < 420 || duration < 15000 ? 2 : 4;
+        const int divisions = area.width() < 570 ? 2 : 4;
         for (int tick = 0; tick <= divisions; ++tick) {
             const auto time = start_ + (end_ - start_) * tick / divisions;
             const auto x = xAt(time);
-            const auto format = duration <= minute ? QStringLiteral("HH:mm:ss")
-                : duration > 12 * hour ? QStringLiteral("MMM d HH:mm") : QStringLiteral("HH:mm");
+            const auto label = tick == divisions ? tr("Now")
+                : formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(time),
+                                  duration > 43200 * second, duration <= 60 * second);
+            const int labelWidth = painter.fontMetrics().horizontalAdvance(label) + 4;
+            const auto left = std::clamp(x - labelWidth / 2.0, 0.0, double(qMax(0, width() - labelWidth)));
             painter.setPen(grid);
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
             painter.setPen(foreground);
-            painter.drawText(QRectF(x - 42, area.bottom() + 5, 84, 20), Qt::AlignCenter,
-                             tick == divisions ? tr("Now") : QDateTime::fromMSecsSinceEpoch(time).toString(format));
+            if (tick != 1 || divisions != 2 || area.width() >= labelWidth * 2)
+                painter.drawText(QRectF(left, area.bottom() + 5, labelWidth, 20), Qt::AlignCenter, label);
         }
         if (!hasReadings) {
             painter.drawText(area, Qt::AlignCenter, loadFailed_ ? tr("Could not read telemetry history")
@@ -320,14 +324,14 @@ private:
     void updateReadout()
     {
         const auto *point = points_.empty() ? nullptr : &points_[closest(inspection_.value_or(points_.back().time))];
-        timestamp_.setText(point ? (inspection_ ? tr("Sample at %1") : tr("Latest sample at %1"))
-                                       .arg(QDateTime::fromMSecsSinceEpoch(point->time).toString("MMM d, HH:mm:ss"))
-                                 : tr("No samples in range"));
+        timestamp_.setText(point && inspection_
+            ? formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(point->time), true) : QString());
         for (std::size_t i = 0; i < series.size(); ++i) {
             const auto &item = series[i];
             const auto label = QCoreApplication::translate("HistoryPage", item.label);
+            const auto unit = QString::fromUtf8(units[item.metric]);
             const auto value = point && point->values[i]
-                ? tr("%1 %2").arg(*point->values[i], 0, 'g', 4).arg(QString::fromUtf8(units[item.metric]))
+                ? formatNumber(*point->values[i]) + (unit == "%" ? QString() : QStringLiteral(" ")) + unit
                 : tr("—");
             auto *button = buttons_[i];
             button->setText(tr("%1  ·  %2").arg(label, value));
@@ -373,12 +377,8 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     layout->setContentsMargins(24, 20, 24, 24);
     range_ = new QComboBox(this);
     range_->setAccessibleName(tr("History time range"));
-    range_->addItem(tr("Last minute"), minute);
-    range_->addItem(tr("Last 5 minutes"), 5 * minute);
-    range_->addItem(tr("Last 15 minutes"), hour / 4);
-    range_->addItem(tr("Last hour"), hour);
-    range_->addItem(tr("Last 6 hours"), 6 * hour);
-    range_->addItem(tr("Last 24 hours"), day);
+    for (const qint64 seconds : {60, 300, 900, 3600, 21600, 86400})
+        range_->addItem(formatSeconds(seconds), seconds * second);
     auto *toolbar = new QHBoxLayout;
     toolbar->addWidget(new QLabel(tr("Time range")));
     toolbar->addWidget(range_);
@@ -393,7 +393,8 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     auto *cardLayout = new QVBoxLayout(card);
     cardLayout->setContentsMargins(12, 12, 12, 12);
     auto *timestamp = new QLabel;
-    timestamp->setObjectName("secondary");
+    timestamp->setObjectName("graphInspectionTime");
+    timestamp->setMinimumHeight(timestamp->fontMetrics().height());
     cardLayout->addWidget(timestamp);
     auto *legend = new QGridLayout;
     SeriesButtons buttons{};
@@ -442,7 +443,7 @@ HistoryPage::~HistoryPage()
 void HistoryPage::record(const legion::Snapshot &snapshot)
 {
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < 10000))
+    if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < historyWriteInterval))
         return;
 
     if (!database_.transaction()) {

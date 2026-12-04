@@ -1,4 +1,5 @@
 #include "live_graph.h"
+#include "history.h"
 #include "ui_format.h"
 
 #include <QTimeZone>
@@ -6,6 +7,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QLabel>
+#include <QPushButton>
 #include <QTest>
 
 class LiveHistoryTest : public QObject {
@@ -62,6 +64,37 @@ private slots:
         auto *range = graph.findChild<QComboBox *>();
         QCOMPARE(range->count(), 3);
         QCOMPARE(range->itemText(1), QString("60 s"));
+    }
+
+    void historyUsesTheSameClockAndPrecision()
+    {
+        HistoryPage page(true);
+        page.resize(900, 600);
+        page.show();
+        auto reading = legion::simulate(1, legion::Scenario::Normal);
+        reading[legion::CpuUsage].value = 12.3451;
+        page.record(reading);
+
+        const auto *range = page.findChild<QComboBox *>();
+        QVERIFY(range);
+        for (int index = 0; index < range->count(); ++index)
+            QVERIFY(range->itemText(index).endsWith(" s"));
+        const auto *time = page.findChild<QLabel *>("graphInspectionTime");
+        QVERIFY(time && time->text().isEmpty());
+        bool foundRoundedUsage = false;
+        for (const auto *series : page.findChildren<QPushButton *>("historySeries"))
+            foundRoundedUsage |= series->text().contains("12.35%");
+        QVERIFY(foundRoundedUsage);
+        auto *plot = page.findChild<QWidget *>("historyPlot");
+        QVERIFY(plot);
+        QTest::keyClick(plot, Qt::Key_Left);
+        QVERIFY(time->text().contains(QLocale().amText()) || time->text().contains(QLocale().pmText()));
+        page.setProperty(Clock24HourProperty, true);
+        QTest::keyClick(plot, Qt::Key_Escape);
+        QVERIFY(time->text().isEmpty());
+        QTest::keyClick(plot, Qt::Key_Left);
+        QVERIFY(!time->text().isEmpty());
+        QVERIFY(!time->text().contains(QLocale().amText()) && !time->text().contains(QLocale().pmText()));
     }
 
     void breaksTheLineWhenADeviceDisappears()

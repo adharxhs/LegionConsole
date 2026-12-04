@@ -1,4 +1,5 @@
 #include "desktop_controls.h"
+#include "ui_format.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -171,7 +172,7 @@ QStringList displayModes()
             const auto hz = mode.value("refreshRate").toDouble();
             if (width <= 0 || height <= 0 || hz <= 0)
                 continue;
-            auto text = QStringLiteral("%1 × %2 · %3 Hz").arg(width).arg(height).arg(hz, 0, 'f', 2);
+            auto text = QStringLiteral("%1 × %2 · %3 Hz").arg(width).arg(height).arg(formatNumber(hz));
             if (screen.value("enabled").toBool() && mode.value("id").toString() == current)
                 text += QObject::tr(" (current)");
             modes.append(text);

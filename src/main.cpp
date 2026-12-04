@@ -13,6 +13,7 @@
 #include "nvidia_telemetry.h"
 #include "performance_page.h"
 #include "telemetry.h"
+#include "ui_format.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -43,10 +44,14 @@
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
+#include <chrono>
 #include <optional>
 #include <utility>
 
 namespace {
+
+constexpr auto telemetryInterval = std::chrono::seconds(1);
+constexpr auto powerInterval = std::chrono::seconds(10);
 
 QString readIdentity(const QString &name)
 {
@@ -289,6 +294,21 @@ int main(int argc, char **argv)
     appearance->setCurrentIndex(appearanceIndex < 0 ? appearance->findData(int(ConsoleAppearance::Dark))
                                                    : appearanceIndex);
     settingsForm->addRow(QObject::tr("Appearance"), appearance);
+    auto *clockFormat = new QComboBox;
+    clockFormat->addItem(QObject::tr("12-hour (AM/PM)"), false);
+    clockFormat->addItem(QObject::tr("24-hour"), true);
+    constexpr auto clockSetting = "appearance/clock24Hour";
+    const bool clock24Hour = settings.value(clockSetting, false).toBool();
+    clockFormat->setCurrentIndex(clock24Hour ? 1 : 0);
+    clockFormat->setAccessibleName(QObject::tr("Clock format"));
+    settingsForm->addRow(QObject::tr("Clock format"), clockFormat);
+    window.setProperty(Clock24HourProperty, clock24Hour);
+    QObject::connect(clockFormat, &QComboBox::currentIndexChanged, preferences, [&] {
+        const bool use24Hour = clockFormat->currentData().toBool();
+        window.setProperty(Clock24HourProperty, use24Hour);
+        settings.setValue(clockSetting, use24Hour);
+    });
+
     std::optional<DashboardSample> latestSample;
     const auto applyAppearance = [&] {
         applyConsoleTheme(window, static_cast<ConsoleAppearance>(appearance->currentData().toInt()));
@@ -337,6 +357,7 @@ int main(int argc, char **argv)
     bool simulatedConservation = true;
     bool requestInProgress = false;
     bool refreshPower = true;
+    std::chrono::steady_clock::time_point lastPowerPoll;
     unsigned powerRevision = 0;
     PowerStatus power;
     auto *conservationButton = dashboard->conservationButton();
@@ -380,7 +401,10 @@ int main(int argc, char **argv)
     const auto refresh = [&] {
         if (!polling) {
             polling = true;
-            const bool readPower = std::exchange(refreshPower, false);
+            const auto now = std::chrono::steady_clock::now();
+            const bool readPower = std::exchange(refreshPower, false) || now - lastPowerPoll >= powerInterval;
+            if (readPower)
+                lastPowerPoll = now;
             const bool simulatedMode = simulatedConservation;
             const auto revision = powerRevision;
             const bool processGpu = processes->isVisible();
@@ -400,7 +424,7 @@ int main(int argc, char **argv)
                     legion::sampleActiveNvidia(sample.indicators, processGpu ? &sample.system.processes : nullptr);
                 }
                 legion::samplePrimaryGpu(sample.telemetry, sample.indicators);
-                if (readPower || currentTick % 10 == 0)
+                if (readPower)
                     sample.power = readPowerStatus(simulated, scenario, simulatedMode);
                 return sample;
             }));
@@ -439,7 +463,7 @@ int main(int argc, char **argv)
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();
-    timer.start(1000);
+    timer.start(telemetryInterval);
     window.resize(1120, 760);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());

@@ -1,4 +1,5 @@
 #include "battery_page.h"
+#include "ui_format.h"
 
 #include <QFormLayout>
 #include <QFrame>
@@ -10,7 +11,7 @@ namespace {
 
 QString numeric(std::optional<double> value, const QString &unit)
 {
-    return value ? QString::number(*value, 'g', 4) + unit : QObject::tr("Unavailable");
+    return value ? formatNumber(*value) + unit : QObject::tr("Unavailable");
 }
 
 QString numeric(legion::Reading value, const QString &unit)

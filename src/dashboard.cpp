@@ -1,6 +1,7 @@
 #include "dashboard.h"
 #include "live_graph.h"
 #include "meter_dial.h"
+#include "ui_format.h"
 
 #include <QFrame>
 #include <QComboBox>
@@ -71,13 +72,13 @@ QString format(legion::Reading value, const QString &unit)
     using enum legion::Status;
     switch (value.status) {
     case Available:
-        return QString::number(value.value, 'g', 4) + unit;
+        return formatNumber(value.value) + unit;
     case Missing:
         return QObject::tr("Unavailable");
     case Unsupported:
         return QObject::tr("Unsupported");
     case Stale:
-        return QObject::tr("%1%2 (stale)").arg(value.value, 0, 'g', 4).arg(unit);
+        return QObject::tr("%1%2 (stale)").arg(formatNumber(value.value), unit);
     }
     return {};
 }
@@ -158,8 +159,7 @@ public:
             bar_->setValue(0);
             return;
         }
-        value_->setText(QStringLiteral("%1 / %2 %3").arg(value->used, 0, 'g', 4)
-                        .arg(value->total, 0, 'g', 4).arg(unit_));
+        value_->setText(displayCapacity(value, unit_));
         bar_->setValue(qRound(1000 * std::clamp(value->used / value->total, 0.0, 1.0)));
     }
 
@@ -223,8 +223,7 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     header->addLayout(titleStack, 1);
     auto *range = new QComboBox;
     range->setAccessibleName(tr("Overview graph time range"));
-    range->addItems({tr("30 s"), tr("1 min"), tr("5 min")});
-    range->setCurrentIndex(1);
+    configureLiveTimeRanges(*range);
     header->addWidget(range, 0, Qt::AlignTop);
     layout->addLayout(header);
 
@@ -530,7 +529,7 @@ void applyConsoleTheme(QWidget &window, ConsoleAppearance appearance)
         QLabel#heading, QLabel#pageHeading { font-size: 21pt; font-weight: 700; }
         QLabel#pageHeading { padding: 18px 24px 0; }
         QLabel#panelTitle { font-size: 13pt; font-weight: 600; }
-        QLabel#secondary { color: @muted; }
+        QLabel#secondary, QLabel#graphInspectionTime { color: @muted; }
         QLabel#reading { font-weight: 600; }
         QLabel#metricValue { font-size: 13pt; font-weight: 700; }
         QLabel#monitorHeadline { font-size: 27pt; font-weight: 700; }

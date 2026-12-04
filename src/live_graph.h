@@ -33,6 +33,8 @@ legion::Value percentOf(std::optional<legion::Capacity> capacity);
 
 class LivePlot;
 
+void configureLiveTimeRanges(QComboBox &range);
+
 class LiveGraph final : public QWidget {
 public:
     struct Series { QString name, unit; };
@@ -44,6 +46,7 @@ public:
     void setTimeRangeIndex(int index);
 
 protected:
+    void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
 

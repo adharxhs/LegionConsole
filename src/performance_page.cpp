@@ -1,4 +1,5 @@
 #include "performance_page.h"
+#include "ui_format.h"
 
 #include <QComboBox>
 #include <QFormLayout>
@@ -16,7 +17,7 @@ QString display(const std::string &value)
 
 QString frequency(std::optional<double> mhz)
 {
-    return mhz ? QObject::tr("%1 MHz").arg(QString::number(*mhz, 'f', 0)) : QObject::tr("Unavailable");
+    return mhz ? QObject::tr("%1 MHz").arg(formatNumber(*mhz)) : QObject::tr("Unavailable");
 }
 
 QVBoxLayout *addSection(QVBoxLayout &page, const QString &title)
