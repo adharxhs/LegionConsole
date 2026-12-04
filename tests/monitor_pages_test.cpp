@@ -147,6 +147,9 @@ private slots:
         QCoreApplication::processEvents();
         const auto overviewGraphs = overview->findChildren<QLabel *>("monitorHeadline");
         QCOMPARE(overviewGraphs.size(), 2);
+        QCOMPARE(overview->findChildren<QWidget *>("utilizationDial").size(), 2);
+        QCOMPARE(cpu->findChildren<QWidget *>("utilizationDial").size(), 1);
+        QCOMPARE(cpu->findChildren<QToolButton *>("coreUsageCell").size(), qsizetype(indicators.cores.size()));
         for (const auto *label : overviewGraphs) {
             QVERIFY(label->text().contains('%'));
             QVERIFY(overview->rect().contains(label->mapTo(overview, label->rect().bottomRight())));
@@ -168,15 +171,29 @@ private slots:
             if (auto *area = qobject_cast<QScrollArea *>(page))
                 QVERIFY2(area->horizontalScrollBar()->maximum() == 0, qPrintable(pages[i].second));
             capture(window, QStringLiteral("%1-narrow-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
-            window.showMaximized();
-            QTest::qWait(90);
-            QVERIFY(window.isMaximized());
-            capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
-            window.showNormal();
-            window.resize(window.minimumSize());
-            QTest::qWait(90);
         }
-        QCOMPARE(window.size(), window.minimumSize());
+        window.showMaximized();
+        QTRY_VERIFY(window.isMaximized());
+        QTest::qWait(100);
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            navigation->showPage(int(i));
+            QCoreApplication::processEvents();
+            QVERIFY(pages[i].first->isVisible());
+            capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
+        }
+        window.showNormal();
+        QTRY_VERIFY(!window.isMaximized());
+        window.resize(window.minimumSize());
+        QTRY_COMPARE(window.size(), window.minimumSize());
+        if (!physical && qEnvironmentVariableIsSet("LEGION_MONITOR_TEST_CAPTURES")) {
+            window.resize(1120, 760);
+            QTRY_COMPARE(window.size(), QSize(1120, 760));
+            for (int i = 0; i < 2; ++i) {
+                navigation->showPage(i);
+                QCoreApplication::processEvents();
+                capture(window, QStringLiteral("%1-normal-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
+            }
+        }
         navigation->showPage(1);
         auto *core = cpu->findChild<QToolButton *>();
         QVERIFY(core);

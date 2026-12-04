@@ -1,5 +1,6 @@
 #include "live_graph.h"
 #include "graph_style.h"
+#include "meter_dial.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -267,7 +268,7 @@ private:
 };
 
 LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vector<Series> series,
-                     double minimumCeiling, bool compact)
+                     double minimumCeiling, bool compact, bool externalRange)
     : history_(history), series_(std::move(series))
 {
     setAccessibleName(title);
@@ -277,7 +278,7 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     auto *heading = new QHBoxLayout;
     heading->addWidget(plainLabel(title, "panelTitle"), 1);
     range_ = new QComboBox;
-    if (compact)
+    if (externalRange)
         range_->hide();
     range_->setAccessibleName(tr("%1 time range").arg(title));
     range_->addItem(tr("30 s"), 30000);
@@ -287,8 +288,15 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     heading->addWidget(range_);
     layout->addLayout(heading);
     if (compact) {
+        auto *meter = new QHBoxLayout;
+        meter->setSpacing(10);
+        dial_ = new MeterDial;
+        dial_->setObjectName("utilizationDial");
+        dial_->setFixedSize(54, 45);
+        meter->addWidget(dial_);
         headline_ = plainLabel(QStringLiteral("—"), "monitorHeadline");
-        layout->addWidget(headline_);
+        meter->addWidget(headline_, 1);
+        layout->addLayout(meter);
     }
     plot_ = new LivePlot(*this, minimumCeiling, compact);
     plot_->setAccessibleName(title);
@@ -378,6 +386,7 @@ void LiveGraph::updateLegend()
             const auto current = !points.empty() && points.back().time == latest ? points.back().value : legion::Value{};
             headline_->setText(current ? displayMetric(current, series_[i].unit) : QStringLiteral("—"));
             headline_->setAccessibleDescription(displayMetric(current, series_[i].unit));
+            dial_->setFraction(current ? legion::Value{*current / 100} : legion::Value{});
         }
     }
     time_->setText(timeText);

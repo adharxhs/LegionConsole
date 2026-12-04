@@ -9,6 +9,7 @@
 #include <map>
 
 class QComboBox;
+class MeterDial;
 class QLabel;
 
 class LiveHistory {
@@ -36,7 +37,7 @@ class LiveGraph final : public QWidget {
 public:
     struct Series { QString name, unit; };
     LiveGraph(const LiveHistory &history, const QString &title, std::vector<Series> series,
-              double minimumCeiling = 0, bool compact = false);
+              double minimumCeiling = 0, bool compact = false, bool externalRange = false);
     void setKeys(QStringList keys);
     void refresh();
     void setMinimumCeiling(double value);
@@ -55,6 +56,7 @@ private:
     QComboBox *range_;
     QLabel *time_;
     QLabel *headline_ = nullptr;
+    MeterDial *dial_ = nullptr;
     std::vector<QLabel *> legends_;
     std::vector<QLabel *> swatches_;
     LivePlot *plot_ = nullptr;

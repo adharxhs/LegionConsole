@@ -187,7 +187,7 @@ MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
 CpuPage::CpuPage(const LiveHistory &history)
 {
     auto *overview = card(*body_);
-    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}}, 100);
+    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}}, 100, true);
     total_->setKeys({"cpu/total"});
     overview->addWidget(total_);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
@@ -226,6 +226,7 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
         if (inserted) {
             auto *button = new QToolButton;
             button->setCheckable(true);
+            button->setObjectName("coreUsageCell");
             button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             button->setCursor(Qt::PointingHandCursor);
             it->second = button;
@@ -244,7 +245,21 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
         const auto clock = system.coreClockMHz.find(id);
         const auto load = usage.status == legion::Status::Available ? displayMetric(usage.value, "%") : tr("—");
         const auto frequency = clock != system.coreClockMHz.end() ? displayMetric(clock->second, "MHz") : tr("— MHz");
-        button.setText(tr("CPU %1  ·  %2\n%3").arg(id).arg(load, frequency));
+        button.setText(tr("CPU %1   %2\n%3").arg(id).arg(load, frequency));
+        const auto palette = window()->palette();
+        const auto base = palette.color(QPalette::AlternateBase);
+        const auto accent = palette.color(QPalette::Highlight);
+        const double intensity = usage.status == legion::Status::Available
+            ? std::clamp(usage.value, 0.0, 100.0) * 0.0038 : 0;
+        const auto mix = [intensity](int low, int high) { return qRound(low + (high - low) * intensity); };
+        const QColor fill(mix(base.red(), accent.red()), mix(base.green(), accent.green()), mix(base.blue(), accent.blue()));
+        const auto style = QStringLiteral(
+            "QToolButton#coreUsageCell { background: %1; border: 1px solid %2; border-radius: 6px; padding: 5px; }"
+            "QToolButton#coreUsageCell:hover, QToolButton#coreUsageCell:checked { border-color: %3; }"
+            "QToolButton#coreUsageCell:focus { border-color: %4; }")
+            .arg(fill.name(), palette.color(QPalette::Mid).name(), accent.name(), palette.color(QPalette::Text).name());
+        if (style != button.styleSheet())
+            button.setStyleSheet(style);
         button.setAccessibleName(tr("CPU %1, %2, %3").arg(id).arg(load, frequency));
     }
     for (auto it = buttons_.begin(); it != buttons_.end();) {
@@ -280,12 +295,15 @@ void CpuPage::resizeEvent(QResizeEvent *event)
 void CpuPage::placeCpus(int columns)
 {
     columns_ = columns;
+    const auto count = int(buttons_.size());
+    const int rows = qMax(1, (count + columns - 1) / columns);
+    const int rowWidth = qMax(1, (count + rows - 1) / rows);
     for (int column = 0; column < 8; ++column)
-        cores_->setColumnStretch(column, column < columns ? 1 : 0);
+        cores_->setColumnStretch(column, column < rowWidth ? 1 : 0);
     int i = 0;
     for (const auto &[id, button] : buttons_) {
         cores_->removeWidget(button);
-        cores_->addWidget(button, i / columns, i % columns);
+        cores_->addWidget(button, i / rowWidth, i % rowWidth);
         ++i;
     }
 }

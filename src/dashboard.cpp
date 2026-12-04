@@ -1,5 +1,6 @@
 #include "dashboard.h"
 #include "live_graph.h"
+#include "meter_dial.h"
 
 #include <QFrame>
 #include <QComboBox>
@@ -89,7 +90,7 @@ public:
     {
         name_ = label(name, "secondary");
         value_ = reading(name, "metricValue");
-        dial_ = new Dial;
+        dial_ = new MeterDial;
         if (compact) {
             auto *row = new QHBoxLayout(this);
             row->setContentsMargins(0, 0, 0, 0);
@@ -117,38 +118,13 @@ public:
     void setValue(const QString &text, std::optional<double> fraction)
     {
         value_->setText(text);
-        dial_->fraction = fraction;
-        dial_->update();
+        dial_->setFraction(fraction);
     }
 
 private:
-    class Dial final : public QWidget {
-    public:
-        std::optional<double> fraction;
-
-    protected:
-        void paintEvent(QPaintEvent *) override
-        {
-            QPainter painter(this);
-            painter.setRenderHint(QPainter::Antialiasing);
-            const double diameter = qMin(width() - 10.0, height() * 1.12);
-            if (diameter <= 0)
-                return;
-            const QRectF arc((width() - diameter) / 2, 6, diameter, diameter);
-            constexpr int start = 210 * 16;
-            constexpr int span = -240 * 16;
-            painter.setPen(QPen(window()->palette().color(QPalette::Mid), 5, Qt::SolidLine, Qt::RoundCap));
-            painter.drawArc(arc, start, span);
-            if (fraction && *fraction > 0) {
-                painter.setPen(QPen(window()->palette().color(QPalette::Highlight), 5, Qt::SolidLine, Qt::RoundCap));
-                painter.drawArc(arc, start, int(span * std::clamp(*fraction, 0.0, 1.0)));
-            }
-        }
-    };
-
     QLabel *name_;
     QLabel *value_;
-    Dial *dial_;
+    MeterDial *dial_;
 };
 
 class ReadingBar final : public QWidget {
@@ -261,22 +237,22 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     resourceGraphs_->setContentsMargins(0, 0, 0, 0);
     resourceGraphs_->setSpacing(14);
     auto *cpuCard = panel();
-    cpu_ = new LiveGraph(history, tr("Overall CPU usage"), {{tr("Utilization"), "%"}}, 100, true);
+    cpu_ = new LiveGraph(history, tr("Overall CPU usage"), {{tr("Utilization"), "%"}}, 100, true, true);
     cpu_->setKeys({"cpu/total"});
     cpuCard->addWidget(cpu_);
+    cpuClock_ = new ReadingBar(tr("CPU clock"), tr("MHz"), true);
+    cpuCard->addWidget(cpuClock_);
     resourceGraphs_->addWidget(cpuCard->parentWidget(), 1);
     auto *ramCard = panel();
-    ram_ = new LiveGraph(history, tr("RAM usage"), {{tr("Used RAM"), "%"}}, 100, true);
+    ram_ = new LiveGraph(history, tr("RAM usage"), {{tr("Used RAM"), "%"}}, 100, true, true);
     ram_->setKeys({"ram/percent"});
     connect(range, &QComboBox::currentIndexChanged, this, [this](int index) {
         cpu_->setTimeRangeIndex(index);
         ram_->setTimeRangeIndex(index);
     });
     ramCard->addWidget(ram_);
-    ramAmount_ = label({}, "secondary");
-    ramAmount_->setWordWrap(true);
-    ramCard->addWidget(ramAmount_);
-    cpuCard->addStretch();
+    swap_ = new ReadingBar(tr("Swap"), tr("GiB"), true);
+    ramCard->addWidget(swap_);
     resourceGraphs_->addWidget(ramCard->parentWidget(), 1);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
@@ -307,6 +283,7 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
             fans_[i]->hide();
     }
     thermal->addLayout(fanRow);
+    thermal->addStretch();
     panels_[static_cast<std::size_t>(OverviewPanel::Thermals)] = thermal->parentWidget();
 
     auto *graphics = panel();
@@ -320,24 +297,29 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
 
     auto *power = panel();
     powerShortcut_ = addPanelHeading(*power, tr("Power"), tr("Power profiles →"));
+    powerBody_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    auto *powerDetails = new QVBoxLayout;
     auto *powerSummary = new QHBoxLayout;
     battery_ = addTile(*powerSummary, tr("Battery charge"), "metricValue");
     profile_ = addTile(*powerSummary, tr("Power profile"), "metricValue");
-    power->addLayout(powerSummary);
+    powerDetails->addLayout(powerSummary);
     batteryDetail_ = label({}, "secondary");
     batteryDetail_->setWordWrap(true);
-    power->addWidget(batteryDetail_);
-    power->addStretch();
+    powerDetails->addWidget(batteryDetail_);
+    powerBody_->addLayout(powerDetails, 3);
+    auto *conservation = new QVBoxLayout;
     conservation_ = reading(tr("Conservation"));
-    addRow(*power, tr("Conservation"), conservation_);
+    addRow(*conservation, tr("Conservation"), conservation_);
     conservationAction_ = new QPushButton(tr("Change conservation mode"));
     conservationAction_->setProperty("primaryAction", true);
     conservationAction_->setEnabled(false);
-    power->addWidget(conservationAction_, 0, Qt::AlignLeft);
+    conservation->addWidget(conservationAction_, 0, Qt::AlignLeft);
     conservationResult_ = label(QString(), "secondary");
     conservationResult_->setWordWrap(true);
     conservationResult_->hide();
-    power->addWidget(conservationResult_);
+    conservation->addWidget(conservationResult_);
+    powerBody_->addLayout(conservation, 2);
+    power->addLayout(powerBody_);
     panels_[static_cast<std::size_t>(OverviewPanel::Power)] = power->parentWidget();
     arrangePanels(2);
     layout->addStretch();
@@ -346,7 +328,10 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
 void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
 {
     using enum legion::Status;
-    ramAmount_->setText(displayCapacity(indicators.ramGiB, tr("GiB")));
+    cpuClock_->setValue(indicators.cpuClockMHz);
+    ram_->setToolTip(tr("RAM  %1").arg(displayCapacity(indicators.ramGiB, tr("GiB"))));
+    swap_->setValue(indicators.swapGiB, indicators.swapGiB && indicators.swapGiB->total == 0
+                                            ? tr("Disabled") : tr("Unavailable"));
     setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
     setTemperature(*gpuTemperature_, indicators.gpuTemperature);
     battery_->setText(format(snapshot[legion::Battery], "%"));
@@ -373,7 +358,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
 
     graphicsEmpty_->setVisible(indicators.gpus.empty());
     graphicsEmpty_->setText(tr("No GPU telemetry devices detected"));
-    const bool gpuCountChanged = gpus_.size() != indicators.gpus.size();
+    bool graphicsChanged = gpus_.size() != indicators.gpus.size();
     while (gpus_.size() > indicators.gpus.size()) {
         delete gpus_.back().container;
         gpus_.pop_back();
@@ -394,25 +379,41 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             group->addWidget(usage);
             auto *vram = new ReadingBar(tr("GPU memory"), tr("GiB"), true);
             group->addWidget(vram);
-            gpus_.push_back({container, heading, usage, vram});
+            auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
+            group->addWidget(clock);
+            group->addStretch();
+            gpus_.push_back({container, heading, usage, vram, clock});
         }
         auto &view = gpus_[i];
-        view.name->setText(name);
+        if (view.name->text() != name) {
+            view.name->setText(name);
+            graphicsChanged = true;
+        }
         view.name->setToolTip(address);
         view.usage->setValue(gpu.runtime == "suspended" ? tr("Suspended") : format(gpu.usage, "%"), fraction(gpu.usage));
         view.vram->setValue(gpu.vram ? gpu.vram : gpu.sharedMemory);
+        view.clock->setValue(gpu.clockMHz, displayMetric(gpu.currentClockMHz, tr("MHz")));
     }
-    if (gpuCountChanged)
+    if (graphicsChanged)
         arrangeGraphics();
 }
 
 void Dashboard::arrangeGraphics()
 {
-    const int columns = gpus_.size() > 1 && (panelColumns_ == 3 ? width() >= 1100 : width() >= 915) ? 2 : 1;
+    const int columns = gpus_.size() > 1 && width() >= 920 ? 2 : 1;
     graphicsDevices_->setColumnStretch(0, 1);
     graphicsDevices_->setColumnStretch(1, columns == 2 ? 1 : 0);
+    const int labelWidth = qMax(1, (width() - 120) / 4 - 20);
     for (std::size_t i = 0; i < gpus_.size(); ++i) {
         auto &view = gpus_[i];
+        int headingHeight = 0;
+        if (columns == 2) {
+            const auto rowStart = i - i % 2;
+            for (auto j = rowStart; j < std::min(rowStart + 2, gpus_.size()); ++j)
+                headingHeight = qMax(headingHeight, gpus_[j].name->heightForWidth(labelWidth));
+        }
+        view.name->setMinimumHeight(headingHeight);
+        view.name->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         graphicsDevices_->removeWidget(view.container);
         graphicsDevices_->addWidget(view.container, int(i) / columns, int(i) % columns);
     }
@@ -421,10 +422,11 @@ void Dashboard::arrangeGraphics()
 void Dashboard::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    const int columns = event->size().width() >= 1120 ? 3 : event->size().width() >= 660 ? 2 : 1;
+    const int columns = event->size().width() >= 660 ? 2 : 1;
     if (columns != panelColumns_)
         arrangePanels(columns);
     resourceGraphs_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    powerBody_->setDirection(columns == 2 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     if (event->size().width() != event->oldSize().width())
         arrangeGraphics();
 }
@@ -434,13 +436,13 @@ void Dashboard::arrangePanels(int columns)
     panelColumns_ = columns;
     for (auto *panel : panels_)
         panelsLayout_->removeWidget(panel);
-    for (int column = 0; column < 3; ++column)
+    for (int column = 0; column < 2; ++column)
         panelsLayout_->setColumnStretch(column, column < columns ? 1 : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
     panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0, 1, columns);
-    const std::array cards{OverviewPanel::Thermals, OverviewPanel::Graphics, OverviewPanel::Power};
-    for (int i = 0; i < int(cards.size()); ++i)
-        panelsLayout_->addWidget(widget(cards[i]), 1 + i / columns, i % columns);
+    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), 1, 0);
+    panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 1 : 2, columns - 1);
+    panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 2 : 3, 0, 1, columns);
 }
 
 void Dashboard::refreshGraphs()

@@ -42,15 +42,18 @@ private:
         QLabel *name;
         Gauge *usage;
         ReadingBar *vram;
+        ReadingBar *clock;
     };
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     QGridLayout *panelsLayout_;
     int panelColumns_ = 2;
     QBoxLayout *resourceGraphs_;
+    QBoxLayout *powerBody_;
     LiveGraph *cpu_;
     LiveGraph *ram_;
-    QLabel *ramAmount_;
+    ReadingBar *cpuClock_;
+    ReadingBar *swap_;
     std::array<Gauge *, 3> fans_;
     QGridLayout *graphicsDevices_;
     QLabel *graphicsEmpty_;
