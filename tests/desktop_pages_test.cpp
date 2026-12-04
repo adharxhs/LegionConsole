@@ -3,7 +3,11 @@
 #include "fan_page.h"
 #include "network_page.h"
 
+#include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
+#include <QTimer>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
@@ -26,7 +30,7 @@ private slots:
         QVERIFY(page.findChildren<QPushButton *>().isEmpty());
     }
 
-    void navigatesAndAppliesSimulatedControls()
+    void navigatesAndChangesSimulatedControlsDirectly()
     {
         ConsoleNavigation console;
         auto *audio = makeAudioPage(true);
@@ -66,17 +70,43 @@ private slots:
 
         auto *brightness = display->findChild<QSlider *>();
         auto *brightnessValue = display->findChild<QSpinBox *>();
-        auto *apply = control(display, "Apply Screen brightness level");
-        QVERIFY(brightness && brightnessValue && apply);
+        QVERIFY(brightness && brightnessValue);
+        QVERIFY(!control(display, "Apply Screen brightness level"));
+        QLabel *confirmed = nullptr;
+        for (auto *label : display->findChildren<QLabel *>()) {
+            if (label->accessibleName() == "Screen brightness")
+                confirmed = label;
+        }
+        QVERIFY(confirmed);
         QCOMPARE(brightnessValue->value(), 55);
-        QVERIFY(!apply->isEnabled());
+        QCOMPARE(confirmed->text(), QString("Current: 55%"));
         QTest::mouseClick(brightness, Qt::LeftButton, Qt::NoModifier,
                           QPoint(brightness->width() * 3 / 4, brightness->height() / 2));
         QVERIFY(brightness->value() >= 73 && brightness->value() <= 80);
         QCOMPARE(brightnessValue->value(), brightness->value());
-        QVERIFY(apply->isEnabled());
-        apply->click();
-        QVERIFY(!apply->isEnabled());
+        QTRY_COMPARE(confirmed->text(), QString("Current: %1%").arg(brightness->value()));
+
+        const auto beforeDrag = confirmed->text();
+        brightness->setSliderDown(true);
+        brightness->setSliderPosition(42);
+        QCOMPARE(brightnessValue->value(), 42);
+        QTest::qWait(250);
+        QCOMPARE(confirmed->text(), beforeDrag);
+        brightness->setSliderDown(false);
+        QTRY_COMPARE(confirmed->text(), QString("Current: 42%"));
+
+        QTest::keyClick(brightness, Qt::Key_Right);
+        QTRY_COMPARE(confirmed->text(), QString("Current: 43%"));
+        auto *editor = brightnessValue->findChild<QLineEdit *>();
+        QVERIFY(editor);
+        editor->setFocus();
+        editor->selectAll();
+        QTest::keyClicks(editor, "81");
+        QTest::qWait(250);
+        QCOMPARE(confirmed->text(), QString("Current: 43%"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_COMPARE(confirmed->text(), QString("Current: 81%"));
+        QCOMPARE(brightness->value(), 81);
 
         auto *high = control(display, "Keyboard backlight: High");
         auto *low = control(display, "Keyboard backlight: Low");
@@ -92,7 +122,21 @@ private slots:
         QVERIFY(network->isVisible());
         for (auto *button : network->findChildren<QPushButton *>()) {
             if (button->text() == "Turn Wi-Fi off") {
+                bool confirmedOff = false;
+                QTimer::singleShot(0, [&] {
+                    if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                        dialog->button(QMessageBox::Cancel)->click();
+                });
                 button->click();
+                QCOMPARE(button->text(), "Turn Wi-Fi off");
+                QTimer::singleShot(0, [&] {
+                    if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                        confirmedOff = true;
+                        dialog->button(QMessageBox::Yes)->click();
+                    }
+                });
+                button->click();
+                QVERIFY(confirmedOff);
                 QCOMPARE(button->text(), "Turn Wi-Fi on");
                 button->click();
                 QCOMPARE(button->text(), "Turn Wi-Fi off");
