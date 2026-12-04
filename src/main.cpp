@@ -158,7 +158,7 @@ int main(int argc, char **argv)
     app.setApplicationName("Legion Console");
     app.setApplicationVersion(QStringLiteral(LEGION_CONSOLE_VERSION));
     app.setDesktopFileName("io.github.adharxhs.LegionConsole");
-    app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.png")));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QObject::tr("Linux system monitor and Lenovo Legion and LOQ controls"));
