@@ -1,4 +1,7 @@
 #include "live_graph.h"
+#include "ui_format.h"
+
+#include <QTimeZone>
 
 #include <QApplication>
 #include <QComboBox>
@@ -9,6 +12,21 @@ class LiveHistoryTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void formatsClockAndReadings()
+    {
+        QLocale::setDefault(QLocale::c());
+        QWidget window;
+        const QDateTime afternoon(QDate(2026, 12, 4), QTime(15, 8, 9), QTimeZone::UTC);
+        QCOMPARE(formatClockTime(window, afternoon), QString("3:08:09 PM"));
+        window.setProperty(Clock24HourProperty, true);
+        QCOMPARE(formatClockTime(window, afternoon), QString("15:08:09"));
+        QCOMPARE(formatClockTime(window, afternoon, true), QString("Dec 4, 15:08:09"));
+        QCOMPARE(displayMetric(12.3451, "%"), QString("12.35%"));
+        QCOMPARE(displayMetric(52.1, "°C"), QString("52.1 °C"));
+        QCOMPARE(displayMetric(0.0008, "MiB/s"), QString("<0.01 MiB/s"));
+        QCOMPARE(formatNumber(-0.001), QString("0"));
+    }
+
     void keepsMissingDistinctFromZero()
     {
         LiveHistory history;
@@ -27,15 +45,23 @@ private slots:
         const auto *legend = graph.findChild<QLabel *>("graphLegend");
         QVERIFY(legend);
         QVERIFY(legend->text().contains("90%"));
+        const auto *time = graph.findChild<QLabel *>("graphInspectionTime");
+        QVERIFY(time && time->text().isEmpty());
         auto *plot = graph.findChild<QWidget *>("livePlot");
         QVERIFY(plot);
         QTest::keyClick(plot, Qt::Key_Left);
         QVERIFY(legend->text().contains("Unavailable"));
+        QVERIFY(!time->text().isEmpty());
+        QVERIFY(!time->text().contains("sample", Qt::CaseInsensitive));
+        QVERIFY(time->text().contains(QLocale().amText()) || time->text().contains(QLocale().pmText()));
         QTest::keyClick(plot, Qt::Key_Left);
         QVERIFY(legend->text().contains("0%"));
         QTest::keyClick(plot, Qt::Key_Escape);
         QVERIFY(legend->text().contains("90%"));
-        QCOMPARE(graph.findChild<QComboBox *>()->count(), 3);
+        QVERIFY(time->text().isEmpty());
+        auto *range = graph.findChild<QComboBox *>();
+        QCOMPARE(range->count(), 3);
+        QCOMPARE(range->itemText(1), QString("60 s"));
     }
 
     void breaksTheLineWhenADeviceDisappears()
