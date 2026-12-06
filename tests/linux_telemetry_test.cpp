@@ -201,7 +201,7 @@ private slots:
         set("sys/class/dmi/id/bios_version", "PQCN26WW\n");
         set("sys/class/power_supply/AC/type", "Mains\n");
         set("sys/class/power_supply/AC/online", "1\n");
-        set(platform + "powermode", "3\n");
+        set(platform + "powermode", "255\n");
         set(platform + "fan_fullspeed", "0\n");
         set(platform + "lockfancontroller", "0\n");
         set(hwmon + "name", "legion_hwmon\n");

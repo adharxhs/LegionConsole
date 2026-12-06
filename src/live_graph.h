@@ -52,6 +52,7 @@ protected:
 
 private:
     void updateLegend();
+    void updateSwatches();
     const LiveHistory &history_;
     std::vector<Series> series_;
     QStringList keys_;

@@ -121,6 +121,13 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange)
+            updateSwatches();
+    }
+
     void showEvent(QShowEvent *event) override
     {
         QWidget::showEvent(event);

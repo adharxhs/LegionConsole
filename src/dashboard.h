@@ -23,6 +23,7 @@ public:
     QPushButton *conservationButton() const;
     QPushButton *fansShortcut() const { return fansShortcut_; }
     QPushButton *powerShortcut() const { return powerShortcut_; }
+    std::array<QPushButton *, 4> modeButtons{};
     void showConservationResult(const QString &text);
     void setPanelVisible(OverviewPanel panel, bool visible);
 
@@ -44,6 +45,7 @@ private:
 
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     QGridLayout *panelsLayout_;
+    QGridLayout *modeLayout_;
     int panelColumns_ = 2;
     QBoxLayout *resourceMeters_;
     QBoxLayout *powerBody_;

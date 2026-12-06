@@ -239,15 +239,17 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     cpu_ = new Gauge(tr("Overall CPU usage"), false, true);
     cpuCard->addWidget(cpu_);
     cpuTemperature_ = reading(tr("CPU temperature"), "reading");
-    cpuCard->addWidget(cpuTemperature_, 0, Qt::AlignHCenter);
+    cpuCard->addWidget(cpuTemperature_, 0, Qt::AlignCenter);
     cpuClock_ = new ReadingBar(tr("CPU clock"), tr("MHz"), true);
     cpuCard->addWidget(cpuClock_);
+    cpuCard->addStretch();
     resourceMeters_->addWidget(cpuCard->parentWidget(), 1);
     auto *ramCard = panel();
     ram_ = new Gauge(tr("RAM usage"), false, true);
     ramCard->addWidget(ram_);
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"), true);
     ramCard->addWidget(swap_);
+    ramCard->addStretch();
     resourceMeters_->addWidget(ramCard->parentWidget(), 1);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
@@ -288,6 +290,19 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
 
     auto *power = panel();
     powerShortcut_ = addPanelHeading(*power, tr("Power"), tr("Power profiles →"));
+    modeLayout_ = new QGridLayout;
+    const std::array names{tr("Quiet"), tr("Balanced"), tr("Performance"), tr("Custom")};
+    const std::array ids{"low-power", "balanced", "performance", "custom"};
+    for (int i = 0; i < 4; ++i) {
+        auto *button = new QPushButton(names[i]);
+        button->setProperty("modeControl", true);
+        button->setProperty("profileId", ids[i]);
+        button->setCheckable(true);
+        button->setEnabled(false);
+        modeButtons[i] = button;
+        modeLayout_->addWidget(button, i / 2, i % 2);
+    }
+    power->addLayout(modeLayout_);
     powerBody_ = new QBoxLayout(QBoxLayout::LeftToRight);
     auto *powerDetails = new QVBoxLayout;
     auto *powerSummary = new QHBoxLayout;
@@ -375,7 +390,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *usage = new Gauge(tr("GPU usage"), false, true);
             group->addWidget(usage);
             auto *temperature = reading(tr("GPU temperature"), "reading");
-            group->addWidget(temperature, 0, Qt::AlignHCenter);
+            group->addWidget(temperature, 0, Qt::AlignCenter);
             auto *vram = new ReadingBar(tr("GPU memory"), tr("GiB"), true);
             group->addWidget(vram);
             auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
@@ -425,6 +440,9 @@ void Dashboard::resizeEvent(QResizeEvent *event)
     const int columns = event->size().width() >= 800 ? 2 : 1;
     if (columns != panelColumns_)
         arrangePanels(columns);
+    const int modeColumns = columns == 2 ? 4 : 2;
+    for (int i = 0; i < 4; ++i)
+        modeLayout_->addWidget(modeButtons[i], i / modeColumns, i % modeColumns);
     resourceMeters_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     powerBody_->setDirection(columns == 2 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     if (event->size().width() != event->oldSize().width())

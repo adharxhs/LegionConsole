@@ -52,6 +52,18 @@ class MonitorPagesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void switchesAccentAndDefaultsToLime()
+    {
+        QWidget window;
+        for (const auto &[key, color] : std::array<std::pair<QString, QColor>, 5>{{
+                 {"glacier", QColor("#79c8ff")}, {"lilac", QColor("#c4a0ff")}, {"coral", QColor("#ff967f")},
+                 {"lime", QColor("#c4f744")}, {"", QColor("#c4f744")}}}) {
+            applyConsoleTheme(window, key);
+            QCOMPARE(window.palette().highlight().color(), color);
+            QCOMPARE(QApplication::palette().highlight().color(), color);
+        }
+    }
+
     void resizesAndRendersEveryMonitoringTab_data()
     {
         QTest::addColumn<bool>("physical");

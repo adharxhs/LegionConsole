@@ -8,9 +8,54 @@
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QProcess>
+#include <QDir>
+#include <QFile>
 #include <QTimer>
 
 #include <functional>
+
+namespace {
+QString attribute(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromLatin1(file.read(256)).trimmed() : QString();
+}
+
+QString profileDirectory()
+{
+    if (attribute("/sys/class/dmi/id/product_name") != "83JC"
+        || attribute("/sys/class/dmi/id/bios_version") != "PQCN26WW")
+        return {};
+    QDir parent("/sys/devices/platform/legion/platform-profile");
+    for (const auto &entry : parent.entryList({"platform-profile-*"}, QDir::Dirs)) {
+        const auto path = parent.filePath(entry);
+        if (attribute(path + "/name") == "lenovo-legion")
+            return path;
+    }
+    return {};
+}
+
+QStringList availableModes()
+{
+    const auto path = profileDirectory();
+    if (path.isEmpty() || attribute(path + "/profile").isEmpty())
+        return {};
+    const auto choices = attribute(path + "/choices").split(' ');
+    QDir supplies("/sys/class/power_supply");
+    bool mains = false;
+    for (const auto &supply : supplies.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const auto base = supplies.filePath(supply);
+        if (attribute(base + "/type") == "Mains" && attribute(base + "/online") == "1")
+            mains = true;
+    }
+    QStringList result;
+    for (const auto mode : {"low-power", "balanced", "performance", "custom"}) {
+        if (choices.contains(mode) && (mains || QString(mode) == "low-power" || QString(mode) == "balanced"))
+            result.append(mode);
+    }
+    return result;
+}
+}
 
 class HardwareService final : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -29,6 +74,32 @@ public slots:
             return capability;
         return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-conservation"),
                          [this, enabled] { return charging_.setConservationMode(enabled); });
+    }
+
+    Q_SCRIPTABLE QStringList ProfileChoices() const { return availableModes(); }
+
+    Q_SCRIPTABLE QString SetPowerProfile(const QString &expected, const QString &mode)
+    {
+        if (!availableModes().contains(mode))
+            return QStringLiteral("control-unavailable");
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-power-profile"), [expected, mode] {
+            const auto directory = profileDirectory();
+            if (directory.isEmpty() || !availableModes().contains(mode))
+                return QStringLiteral("control-unavailable");
+            const auto path = directory + "/profile";
+            if (attribute(path) != expected)
+                return QStringLiteral("profile-changed");
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::ExistingOnly | QIODevice::Unbuffered))
+                return QStringLiteral("write-rejected");
+            const auto bytes = mode.toLatin1() + '\n';
+            const auto count = file.write(bytes);
+            file.close();
+            const auto actual = attribute(path);
+            if (count == bytes.size() && actual == mode)
+                return QStringLiteral("confirmed");
+            return actual == expected ? QStringLiteral("write-rejected") : QStringLiteral("unknown-outcome");
+        });
     }
 
     Q_SCRIPTABLE QString FanCurveCapability() const

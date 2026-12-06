@@ -11,6 +11,8 @@ Legion Console is a Linux Task Manager and control console for Lenovo Legion and
 - **Fans** shows the active fan curve. On the LOQ 83JC with BIOS PQCN26WW and compatible LenovoLegionLinux interfaces, connect AC power and use Custom mode to edit individual fan targets. Drag a marker or enter a speed in 100 RPM steps. Each change requires confirmation and Polkit authorization. Editing keeps the existing temperature thresholds and the first and last fan targets. Firmware may reload its own curve when the power mode changes.
 - **History** keeps the combined CPU, GPU, and fan graph and CSV export. The live graphs on the monitoring tabs retain up to five minutes in memory, including gaps for unavailable readings.
 
+Select **Settings → Accent palette** to choose Lime green (default), Glacier blue, Lilac, or Coral. The selection takes effect across the app and is saved for the next launch. Overview offers the power modes reported by the supported Lenovo driver. Performance and Custom require AC power. Physical mode changes use Polkit authorization and driver readback.
+
 ## Build and run
 
 Install a C++20 compiler, CMake, Ninja, and Qt 6 Widgets development files. On Fedora the corresponding packages are `gcc-c++`, `cmake`, `ninja-build`, and `qt6-qtbase-devel`.

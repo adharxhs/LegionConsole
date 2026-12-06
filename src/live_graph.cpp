@@ -316,16 +316,11 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
         }
         auto *swatch = new QLabel;
         swatch->setFixedSize(24, 12);
-        QPixmap stripe(24, 12);
-        stripe.fill(Qt::transparent);
-        QPainter painter(&stripe);
-        painter.setPen(telemetrySeriesPen(i));
-        painter.drawLine(0, 6, 24, 6);
-        painter.end();
-        swatch->setPixmap(stripe);
+        swatch->setProperty("seriesIndex", int(i));
         legend->addWidget(swatch, int(i), 0);
     }
     layout->addLayout(legend);
+    updateSwatches();
     time_ = plainLabel({}, "graphInspectionTime");
     time_->setMinimumHeight(time_->fontMetrics().height());
     layout->addWidget(time_);
@@ -376,11 +371,29 @@ void LiveGraph::showEvent(QShowEvent *event)
     plot_->update();
 }
 
+void LiveGraph::updateSwatches()
+{
+    for (auto *swatch : findChildren<QLabel *>()) {
+        const auto index = swatch->property("seriesIndex");
+        if (!index.isValid())
+            continue;
+        QPixmap stripe(24, 12);
+        stripe.fill(Qt::transparent);
+        QPainter painter(&stripe);
+        painter.setPen(telemetrySeriesPen(index.toUInt()));
+        painter.drawLine(0, 6, 24, 6);
+        painter.end();
+        swatch->setPixmap(stripe);
+    }
+}
+
 void LiveGraph::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange && plot_)
+    if (event->type() == QEvent::PaletteChange && plot_) {
+        updateSwatches();
         refresh();
+    }
 }
 
 void LiveGraph::updateLegend()

@@ -223,10 +223,10 @@ std::string_view fanCurveCapability(const Path &root)
         || readBounded(device / "fan2_max", 1, verifiedRpmScale) != verifiedRpmScale
         || !readBounded(device / "auto_points_size", 3, 10))
         return "control-unavailable";
-    const auto mode = readBounded(platform / "powermode", 0, 3);
+    const auto mode = readBounded(platform / "powermode", 0, 255);
     if (!mode)
         return "control-unavailable";
-    if (*mode != 3)
+    if (*mode != 255)
         return "custom-required";
     if (!isOnMains(root))
         return "ac-required";
