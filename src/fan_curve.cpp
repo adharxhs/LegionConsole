@@ -1,6 +1,8 @@
 #include "fan_curve.h"
 
 #include <algorithm>
+#include <set>
+#include <functional>
 #include <fstream>
 #include <string>
 #include <fcntl.h>
@@ -234,6 +236,44 @@ std::string_view fanCurveCapability(const Path &root)
         || readBounded(platform / "lockfancontroller", 0, 1) != 0)
         return "fan-override";
     return "available";
+}
+
+std::string_view setFanTargets(const std::vector<FanTarget> &targets, const Path &root)
+{
+    if (targets.empty() || targets.size() > 16)
+        return "invalid-target";
+    const auto capability = fanCurveCapability(root);
+    if (capability != "available")
+        return capability;
+    auto finalCurve = readCurveAt(verifiedFanDevice(root), root);
+    std::vector<FanTarget> decreasing, increasing;
+    std::set<std::pair<int,int>> seen;
+    for (const auto &target : targets) {
+        if (target.point <= 0 ||
+            std::size_t(target.point) + 1 >= finalCurve.size() || target.fan < 0 || target.fan >= 2)
+            return "invalid-target";
+        auto &step = finalCurve[target.point];
+        if (!seen.emplace(target.point, target.fan).second || !step.rpm[target.fan] ||
+            target.rpm < 0 || target.rpm > verifiedRpmScale || target.rpm % 100 != 0)
+            return "invalid-target";
+        if (step.pwm[target.fan] != target.expectedPwm || step.upper[0] != target.expectedTemperature)
+            return "curve-changed";
+        (target.rpm < *step.rpm[target.fan] ? decreasing : increasing).push_back(target);
+        step.rpm[target.fan] = target.rpm;
+    }
+    for (const auto &target : targets)
+        if (!fanTargetRange(finalCurve, target.point, target.fan))
+            return "invalid-target";
+    // Lower cooler steps first and raise hotter steps first to preserve monotonicity during writes.
+    std::ranges::sort(decreasing, {}, &FanTarget::point);
+    std::ranges::sort(increasing, std::greater{}, &FanTarget::point);
+    decreasing.insert(decreasing.end(), increasing.begin(), increasing.end());
+    for (std::size_t i = 0; i < decreasing.size(); ++i) {
+        const auto result = setFanTarget(decreasing[i], root);
+        if (result != "confirmed")
+            return i == 0 ? result : "partial-application";
+    }
+    return "confirmed";
 }
 
 std::string_view setFanTarget(const FanTarget &target, const Path &root)

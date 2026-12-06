@@ -229,6 +229,17 @@ private slots:
         QCOMPARE(curve[1].rpm[0], std::optional(3500));
         QCOMPARE(curve[1].rpm[1], std::optional(4000));
         QCOMPARE(curve[1].upper[0], std::optional(70));
+        const legion::FanTarget left{1, 0, *curve[1].pwm[0], 70, 3200};
+        const legion::FanTarget right{1, 1, *curve[1].pwm[1], 70, 4100};
+        QCOMPARE(legion::setFanTargets({left, left}, path), "invalid-target");
+        auto stale = right;
+        ++stale.expectedPwm;
+        QCOMPARE(legion::setFanTargets({left, stale}, path), "curve-changed");
+        QCOMPARE(legion::readFanCurve(path)[1].rpm[0], std::optional(3500));
+        QCOMPARE(legion::setFanTargets({left, right}, path), "confirmed");
+        const auto edited = legion::readFanCurve(path);
+        QCOMPARE(edited[1].rpm[0], std::optional(3200));
+        QCOMPARE(edited[1].rpm[1], std::optional(4100));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");

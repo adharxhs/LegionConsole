@@ -107,6 +107,22 @@ public slots:
         return QString::fromLatin1(legion::fanCurveCapability());
     }
 
+    Q_SCRIPTABLE QString SetFanCurve(const QList<int> &fields)
+    {
+        constexpr int width = 5;
+        if (fields.isEmpty() || fields.size() > 16 * width || fields.size() % width)
+            return QStringLiteral("invalid-target");
+        std::vector<legion::FanTarget> targets;
+        for (qsizetype i = 0; i < fields.size(); i += width)
+            targets.push_back({fields[i], fields[i+1], fields[i+2], fields[i+3], fields[i+4]});
+        const auto capability = FanCurveCapability();
+        if (capability != "available")
+            return capability;
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"), [targets] {
+            return QString::fromLatin1(legion::setFanTargets(targets));
+        });
+    }
+
     Q_SCRIPTABLE QString SetFanTarget(int point, int fan, int currentPwm, int temperature, int rpm)
     {
         if (point < 1 || point > 8 || fan < 0 || fan > 1 || currentPwm < 0 || currentPwm > 255

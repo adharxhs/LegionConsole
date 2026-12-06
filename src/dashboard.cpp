@@ -499,7 +499,8 @@ void Dashboard::arrangePanels(int columns)
         panelsLayout_->setColumnStretch(column, column < columns ? (column == 0 ? 2 : 1) : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
     panelsLayout_->setRowStretch(0, 2);
-    panelsLayout_->setRowStretch(columns == 2 ? 2 : 3, 1);
+    panelsLayout_->setRowStretch(2, columns == 2 ? 1 : 0);
+    panelsLayout_->setRowStretch(3, columns == 2 ? 0 : 1);
     panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0);
     panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 0 : 1, columns - 1);
     panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 1 : 2, 0, 1, columns);

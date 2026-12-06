@@ -17,6 +17,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QSlider>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -38,6 +39,8 @@ QDBusMessage fanCall(const QString &method)
 QString fanMessage(const QString &status)
 {
     const auto tr = [](const char *message) { return QCoreApplication::translate("FanPage", message); };
+    if (status == "partial-application")
+        return tr("Only part of the curve was written. The editor has reloaded the driver readings.");
     if (status == "confirmed")
         return tr("Fan target confirmed.");
     if (status == "custom-required")
@@ -86,6 +89,12 @@ public:
         update();
     }
 
+    void previewCurve(const std::vector<legion::FanCurvePoint> &curve)
+    {
+        points_ = curve;
+        update();
+    }
+
     void setSelection(int point, int fan, std::optional<int> draft)
     {
         selected_ = point;
@@ -131,7 +140,9 @@ protected:
             const QPen line(color, 2, fan == 0 ? Qt::SolidLine : Qt::DashLine);
             std::optional<QPointF> prior;
             for (int i = 0; i < int(points_.size()); ++i) {
-                const auto current = position(i, fan);
+                auto current = position(i, fan);
+                if (current && draft_ && i == selected_ && fan == fan_ && rpmCeiling_ > 0)
+                    current->setY(yFor(double(*draft_) / rpmCeiling_));
                 if (!current) {
                     prior.reset();
                     continue;
@@ -267,31 +278,40 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     pointDetails->setObjectName("panel");
     auto *pointLayout = new QVBoxLayout(pointDetails);
     pointLayout->setContentsMargins(16, 14, 16, 14);
-    auto *pointTitle = new QLabel(tr("Curve point"));
+    auto *pointTitle = new QLabel(tr("Fan speed by temperature"));
     pointTitle->setObjectName("panelTitle");
     pointLayout->addWidget(pointTitle);
+    fans_ = new QComboBox;
+    fans_->setObjectName("fanCurveFan");
+    fans_->setAccessibleName(tr("Fan to edit"));
+    fans_->addItems({tr("Fan 1"), tr("Fan 2")});
+    pointLayout->addWidget(fans_, 0, Qt::AlignLeft);
+    auto *bank = new QScrollArea;
+    bank->setWidgetResizable(true);
+    bank->setFrameShape(QFrame::NoFrame);
+    bank->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    bank->setMinimumHeight(182);
+    auto *lanes = new QWidget;
+    faderLayout_ = new QHBoxLayout(lanes);
+    bank->setWidget(lanes);
+    pointLayout->addWidget(bank);
+
     auto *form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    form->setVerticalSpacing(9);
     pointLayout->addLayout(form);
     points_ = new QComboBox;
     points_->setObjectName("fanCurvePoint");
     points_->setAccessibleName(tr("Temperature step"));
-    form->addRow(tr("Temperature step"), points_);
+    form->addRow(tr("Selected step"), points_);
+    auto *thresholds = new QWidget;
+    auto *thresholdLayout = new QFormLayout(thresholds);
     const std::array labels{tr("Fan 1 target"), tr("Fan 2 target"), tr("CPU thresholds"),
                             tr("GPU thresholds"), tr("Controller thresholds")};
     for (std::size_t i = 0; i < labels.size(); ++i) {
         details_[i] = new QLabel;
         details_[i]->setAccessibleName(labels[i]);
-        details_[i]->setWordWrap(true);
-        form->addRow(labels[i], details_[i]);
+        thresholdLayout->addRow(labels[i], details_[i]);
     }
-
-    fans_ = new QComboBox;
-    fans_->setObjectName("fanCurveFan");
-    fans_->setAccessibleName(tr("Fan to edit"));
-    fans_->addItems({tr("Fan 1"), tr("Fan 2")});
-    form->addRow(tr("Fan to edit"), fans_);
     target_ = new QSpinBox;
     target_->setObjectName("fanTargetRpm");
     target_->setAccessibleName(tr("New fan target"));
@@ -299,10 +319,25 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     target_->setSingleStep(100);
     target_->setKeyboardTracking(false);
     form->addRow(tr("New fan target"), target_);
-    review_ = new QPushButton(tr("Review speed change"));
+    review_ = new QPushButton(tr("Save curve"));
     review_->setObjectName("reviewFanTarget");
     review_->setEnabled(false);
-    pointLayout->addWidget(review_, 0, Qt::AlignLeft);
+    auto *actions = new QHBoxLayout;
+    actions->addWidget(review_);
+    discard_ = new QPushButton(tr("Discard edits"));
+    actions->addWidget(discard_);
+    actions->addStretch();
+    pointLayout->addLayout(actions);
+    connect(discard_, &QPushButton::clicked, this, [this] {
+        draftCurve_ = curve_;
+        showPoint();
+    });
+    auto *more = new QPushButton(tr("Step details"));
+    more->setCheckable(true);
+    pointLayout->addWidget(more, 0, Qt::AlignLeft);
+    pointLayout->addWidget(thresholds);
+    thresholds->hide();
+    connect(more, &QPushButton::toggled, thresholds, &QWidget::setVisible);
     feedback_ = new QLabel;
     feedback_->setWordWrap(true);
     pointLayout->addWidget(feedback_);
@@ -319,7 +354,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
         return target_->isEnabled();
     };
     preview_->setTarget = [this](int rpm) { target_->setValue(rpm); };
-    preview_->finishDrag = [this] { confirmTarget(); };
+    preview_->finishDrag = [] {};
     connect(&watcher_, &QFutureWatcherBase::finished, this, [this] {
         if (std::exchange(reload_, false)) {
             loadCurve();
@@ -392,6 +427,7 @@ void FanPage::loadCurve()
 void FanPage::showCurve(Reading reading)
 {
     curve_ = std::move(reading.points);
+    draftCurve_ = curve_;
     capability_ = reading.capability;
     ceilings_ = legion::fanCurveCeilings(curve_);
     const int top = ceilings_[0] && ceilings_[1] ? std::max(*ceilings_[0], *ceilings_[1])
@@ -399,7 +435,7 @@ void FanPage::showCurve(Reading reading)
     const auto scale = top > 0 ? tr("RPM") : tr("PWM duty (%)");
     const auto source = simulated_ ? tr("Simulated curve") : tr("Active hardware curve");
     const auto hint = capability_ == "available"
-        ? tr("Drag a point vertically or enter a target below. First and last targets are fixed.")
+        ? tr("Drag the curve or adjust a temperature slider. Save when both fans are ready. Endpoints are fixed.")
         : fanMessage(capability_);
     QString status = curve_.empty() ? tr("The driver did not report an active fan curve.")
         : tr("%1 · %2 by CPU temperature step · Fan 1 solid · Fan 2 dashed").arg(source, scale);
@@ -416,7 +452,59 @@ void FanPage::showCurve(Reading reading)
         points_->addItem(tr("Step %1 · %2 °C").arg(i + 1).arg(*curve_[i].upper[0]));
     if (!curve_.empty())
         points_->setCurrentIndex(std::clamp(prior, 0, int(curve_.size()) - 1));
+    rebuildFaders();
     showPoint();
+}
+
+void FanPage::rebuildFaders()
+{
+    while (auto *item = faderLayout_->takeAt(0)) {
+        item->widget()->hide();
+        item->widget()->deleteLater();
+        delete item;
+    }
+    faders_.clear();
+    targets_.clear();
+    for (int i = 0; i < int(curve_.size()); ++i) {
+        auto *column = new QWidget;
+        auto *layout = new QVBoxLayout(column);
+        layout->setContentsMargins(2, 0, 2, 0);
+        auto *value = new QLabel;
+        value->setAlignment(Qt::AlignCenter);
+        layout->addWidget(value);
+        auto *slider = new QSlider(Qt::Vertical);
+        slider->setMinimumHeight(94);
+        slider->setAccessibleName(tr("Target at %1 °C, step %2 (hundreds of RPM)").arg(*curve_[i].upper[0]).arg(i+1));
+        layout->addWidget(slider, 1, Qt::AlignHCenter);
+        auto *temperature = new QLabel(tr("%1 °C").arg(*curve_[i].upper[0]));
+        temperature->setAlignment(Qt::AlignCenter);
+        layout->addWidget(temperature);
+        faderLayout_->addWidget(column, 1);
+        faders_.push_back(slider);
+        targets_.push_back(value);
+        connect(slider, &QSlider::valueChanged, this, [this, i](int value) {
+            points_->setCurrentIndex(i);
+            target_->setValue(value * 100);
+            syncFaders();
+        });
+
+    }
+}
+
+void FanPage::syncFaders()
+{
+    const int fan = fans_->currentIndex();
+    for (int i = 0; i < int(faders_.size()); ++i) {
+        const auto range = legion::fanTargetRange(draftCurve_, i, fan);
+        const auto rpm = draftCurve_[i].rpm[fan];
+        const auto display = i == points_->currentIndex() && rpm ? target_->value() : rpm.value_or(0);
+        const QSignalBlocker block(faders_[i]);
+        faders_[i]->setRange(0, ceilings_[fan].value_or(0) / 100);
+        faders_[i]->setValue(display / 100);
+        faders_[i]->setEnabled(capability_ == "available" && !writing_ && range && range->first < range->second);
+        targets_[i]->setText(rpm ? tr("%1 RPM").arg(display) : tr("—"));
+        faders_[i]->setToolTip(range ? tr("%1–%2 RPM").arg(range->first).arg(range->second) : tr("Fixed target"));
+    }
 }
 
 void FanPage::showPoint()
@@ -424,7 +512,7 @@ void FanPage::showPoint()
     const int index = points_->currentIndex();
     const int selectedFan = fans_->currentIndex();
     const bool editable = capability_ == "available" && !writing_;
-    const auto range = legion::fanTargetRange(curve_, index, selectedFan);
+    const auto range = legion::fanTargetRange(draftCurve_, index, selectedFan);
     const bool active = editable && range && range->first < range->second;
     fans_->setEnabled(editable);
     points_->setEnabled(!writing_);
@@ -432,7 +520,7 @@ void FanPage::showPoint()
     if (index < 0 || std::size_t(index) >= curve_.size())
         return;
     const auto &point = curve_[index];
-    const auto rpm = point.rpm[selectedFan];
+    const auto rpm = draftCurve_[index].rpm[selectedFan];
     {
         const QSignalBlocker block(target_);
         if (range)
@@ -466,46 +554,53 @@ void FanPage::updateDraft()
     if (point < 0 || point >= int(curve_.size()))
         return;
     const int rpm = target_->value();
-    const bool changed = target_->isEnabled() && rpm != curve_[point].rpm[fan];
-    review_->setEnabled(changed && rpm % 100 == 0);
-    preview_->setSelection(point, fan, changed ? std::optional(rpm) : std::nullopt);
-    review_->setToolTip(changed && rpm % 100 != 0 ? tr("Enter a multiple of 100 RPM.") : QString());
+    const bool valid = rpm % 100 == 0;
+    if (target_->isEnabled() && valid)
+        draftCurve_[point].rpm[fan] = rpm;
+    syncFaders();
+    bool changed = false;
+    for (std::size_t i = 0; i < curve_.size(); ++i)
+        changed |= curve_[i].rpm != draftCurve_[i].rpm;
+    review_->setEnabled(changed && valid && capability_ == "available" && !writing_);
+    discard_->setEnabled(changed && !writing_);
+    preview_->previewCurve(draftCurve_);
+    preview_->setSelection(point, fan, std::nullopt);
 }
 
 void FanPage::confirmTarget()
 {
     if (!review_->isEnabled())
         return;
-    const int point = points_->currentIndex();
-    const int fan = fans_->currentIndex();
-    const int rpm = target_->value();
-    const auto before = curve_[point];
-    if (!before.pwm[fan] || !before.upper[0] || !before.rpm[fan])
+    QList<int> fields;
+    QStringList changes;
+    for (int i = 0; i < int(curve_.size()); ++i) {
+        for (int fan = 0; fan < 2; ++fan) {
+            const auto &before = curve_[i];
+            const auto rpm = draftCurve_[i].rpm[fan];
+            if (!rpm || rpm == before.rpm[fan] || !before.pwm[fan] || !before.upper[0])
+                continue;
+            fields << i << fan << *before.pwm[fan] << *before.upper[0] << *rpm;
+            changes << tr("Fan %1 · step %2 · %3 °C: %4 → %5 RPM")
+                .arg(fan + 1).arg(i + 1).arg(*before.upper[0]).arg(*before.rpm[fan]).arg(*rpm);
+        }
+    }
+    if (fields.isEmpty() || QMessageBox::question(this, tr("Save custom fan curve"),
+        changes.join('\n'), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes
+        || !review_->isEnabled())
         return;
-    const auto question = tr("Change Fan %1 at step %2 (%3 °C) from %4 to %5 RPM?")
-        .arg(fan + 1).arg(point + 1).arg(*before.upper[0]).arg(*before.rpm[fan]).arg(rpm);
-    if (QMessageBox::question(this, tr("Confirm fan target"), question,
-                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
-        return;
-    if (!review_->isEnabled() || points_->currentIndex() != point || fans_->currentIndex() != fan
-        || target_->value() != rpm || curve_[point].pwm[fan] != before.pwm[fan]
-        || curve_[point].upper[0] != before.upper[0])
-        return;
-
     if (simulated_) {
-        auto updated = curve_;
-        updated[point].rpm[fan] = rpm;
-        updated[point].pwm[fan] = rpm * 255 / 10000;
+        auto updated = draftCurve_;
+        for (qsizetype i = 0; i < fields.size(); i += 5)
+            updated[fields[i]].pwm[fields[i+1]] = fields[i+4] * 255 / 10000;
         showCurve({std::move(updated), capability_});
-        feedback_->setText(tr("Simulated fan target updated."));
+        feedback_->setText(tr("Simulated curve saved."));
         return;
     }
-
     writing_ = true;
     showPoint();
     feedback_->setText(tr("Waiting for authorization and driver readback…"));
-    auto message = fanCall(QStringLiteral("SetFanTarget"));
-    message.setArguments({point, fan, *before.pwm[fan], *before.upper[0], rpm});
+    auto message = fanCall(QStringLiteral("SetFanCurve"));
+    message.setArguments({QVariant::fromValue(fields)});
     message.setInteractiveAuthorizationAllowed(true);
     auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 95000), this);
     connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {

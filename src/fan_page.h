@@ -10,6 +10,8 @@ class QComboBox;
 class QPushButton;
 class QSpinBox;
 class FanPreview;
+class QHBoxLayout;
+class QSlider;
 
 class FanPage final : public QWidget {
 public:
@@ -32,6 +34,8 @@ private:
     void showCurve(Reading reading);
     void showPoint();
     void updateDraft();
+    void rebuildFaders();
+    void syncFaders();
     void confirmTarget();
 
     bool simulated_;
@@ -42,13 +46,18 @@ private:
     QString fanCondition_;
     QLabel *status_;
     QLabel *feedback_;
+    QHBoxLayout *faderLayout_;
+    std::vector<QSlider *> faders_;
+    std::vector<QLabel *> targets_;
     FanPreview *preview_;
     QComboBox *points_;
     QComboBox *fans_;
     QSpinBox *target_;
     QPushButton *review_;
+    QPushButton *discard_;
     std::array<QLabel *, 5> details_;
     std::vector<legion::FanCurvePoint> curve_;
+    std::vector<legion::FanCurvePoint> draftCurve_;
     std::array<std::optional<int>, 2> ceilings_;
     QFutureWatcher<Reading> watcher_;
 };
