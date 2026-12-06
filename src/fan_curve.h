@@ -3,6 +3,8 @@
 #include <array>
 #include <filesystem>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace legion {
@@ -13,6 +15,18 @@ struct FanCurvePoint {
     std::array<std::optional<int>, 3> lower;
     std::array<std::optional<int>, 2> rpm{};
 };
+
+struct FanTarget {
+    int point;
+    int fan;
+    int expectedPwm;
+    int expectedTemperature;
+    int rpm;
+};
+
+std::optional<std::pair<int, int>> fanTargetRange(const std::vector<FanCurvePoint> &points, int point, int fan);
+std::string_view fanCurveCapability(const std::filesystem::path &root = "/");
+std::string_view setFanTarget(const FanTarget &target, const std::filesystem::path &root = "/");
 
 std::array<std::optional<int>, 2> fanCurveCeilings(const std::vector<FanCurvePoint> &points);
 std::vector<FanCurvePoint> readFanCurve(const std::filesystem::path &root = "/");
