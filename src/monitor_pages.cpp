@@ -183,7 +183,7 @@ MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
     body_ = new QVBoxLayout(content);
     body_->setContentsMargins(24, 16, 24, 22);
     body_->setSpacing(12);
-    body_->addStretch();
+    body_->addSpacing(0);
     setWidget(content);
 }
 

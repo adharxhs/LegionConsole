@@ -23,13 +23,18 @@ inline QString formatClockTime(const QObject &window, const QDateTime &time, boo
                                bool seconds = true)
 {
     const bool use24Hour = window.property(Clock24HourProperty).toBool();
-    QString pattern = date ? QStringLiteral("MMM d, ") : QString();
-    pattern += use24Hour ? QStringLiteral("HH:mm") : QStringLiteral("h:mm");
-    if (seconds)
-        pattern += QStringLiteral(":ss");
-    if (!use24Hour)
-        pattern += QStringLiteral(" AP");
-    return QLocale().toString(time, pattern);
+    const QLocale locale;
+    const auto clock = time.time();
+    const int hour = use24Hour ? clock.hour() : (clock.hour() + 11) % 12 + 1;
+    QString value = date ? locale.toString(time.date(), "MMM d") + ", " : QString();
+    value += QString::number(hour).rightJustified(use24Hour ? 2 : 1, '0');
+    value += clock.toString(seconds ? ":mm:ss" : ":mm");
+    if (!use24Hour) {
+        const bool afternoon = clock.hour() >= 12;
+        const QString period = afternoon ? locale.pmText() : locale.amText();
+        value += " " + (period.isEmpty() ? (afternoon ? QStringLiteral("PM") : QStringLiteral("AM")) : period);
+    }
+    return value;
 }
 
 inline QString formatSeconds(qint64 seconds)

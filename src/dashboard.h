@@ -20,7 +20,7 @@ public:
     explicit Dashboard(const QString &source, QWidget *parent = nullptr);
     void updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators);
     void updatePower(const QString &profile, const QString &conservation);
-    QPushButton *conservationButton() const;
+    const std::array<QPushButton *, 2> &conservationButtons() const { return conservationActions_; }
     QPushButton *fansShortcut() const { return fansShortcut_; }
     QPushButton *powerShortcut() const { return powerShortcut_; }
     std::array<QPushButton *, 4> modeButtons{};
@@ -61,8 +61,7 @@ private:
     QLabel *battery_;
     QLabel *batteryDetail_;
     QLabel *profile_;
-    QLabel *conservation_;
-    QPushButton *conservationAction_;
+    std::array<QPushButton *, 2> conservationActions_{};
     QPushButton *fansShortcut_;
     QPushButton *powerShortcut_;
     QLabel *conservationResult_;

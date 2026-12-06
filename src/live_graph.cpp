@@ -106,7 +106,8 @@ public:
         setObjectName("livePlot");
         setMouseTracking(true);
         setFocusPolicy(Qt::StrongFocus);
-        setMinimumHeight(compact ? 98 : 130);
+        setMinimumHeight(compact ? 120 : 140);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setAccessibleDescription(tr("Use Left and Right to inspect readings. Escape returns to the current reading."));
     }
 
@@ -301,7 +302,7 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     }
     plot_ = new LivePlot(*this, minimumCeiling, compact);
     plot_->setAccessibleName(title);
-    layout->addWidget(plot_);
+    layout->addWidget(plot_, 1);
     auto *legend = new QGridLayout;
     legend->setHorizontalSpacing(6);
     legend->setVerticalSpacing(3);
@@ -356,7 +357,8 @@ void LiveGraph::resizeEvent(QResizeEvent *event)
     if (!headline_)
         return;
     const bool compactMeter = event->size().width() < 205;
-    const QSize dialSize = compactMeter ? QSize(42, 38) : QSize(54, 45);
+    const int diameter = std::clamp(event->size().width() / 6, 48, 124);
+    const QSize dialSize(diameter, qRound(diameter * .82));
     if (dial_->size() != dialSize)
         dial_->setFixedSize(dialSize);
     const auto fontStyle = compactMeter ? QStringLiteral("font-size: 20pt;") : QString();

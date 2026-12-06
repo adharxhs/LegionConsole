@@ -20,6 +20,8 @@ private slots:
         QWidget window;
         const QDateTime afternoon(QDate(2026, 12, 4), QTime(15, 8, 9), QTimeZone::UTC);
         QCOMPARE(formatClockTime(window, afternoon), QString("3:08:09 PM"));
+        QCOMPARE(formatClockTime(window, QDateTime(afternoon.date(), QTime(0, 0), QTimeZone::UTC)), QString("12:00:00 AM"));
+        QCOMPARE(formatClockTime(window, QDateTime(afternoon.date(), QTime(12, 0), QTimeZone::UTC)), QString("12:00:00 PM"));
         window.setProperty(Clock24HourProperty, true);
         QCOMPARE(formatClockTime(window, afternoon), QString("15:08:09"));
         QCOMPARE(formatClockTime(window, afternoon, true), QString("Dec 4, 15:08:09"));

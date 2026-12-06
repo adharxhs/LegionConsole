@@ -369,15 +369,18 @@ int main(int argc, char **argv)
                 QObject::tr("Unavailable for the current driver, model or power source."));
         }
     };
-    auto *conservationButton = dashboard->conservationButton();
     const auto updateAction = [&] {
         const bool available = power.capability == "available" && power.conservation.has_value();
-        conservationButton->setEnabled(available && !requestInProgress);
-        conservationButton->setText(requestInProgress ? QObject::tr("Confirming…")
-            : !available ? QObject::tr("Change conservation mode")
-            : *power.conservation ? QObject::tr("Disable conservation") : QObject::tr("Enable conservation"));
-        conservationButton->setToolTip(available ? QString()
-            : conservationMessage(power.capability == "available" ? QString() : power.capability));
+        for (int i = 0; i < 2; ++i) {
+            auto *button = dashboard->conservationButtons()[i];
+            const bool requested = i == 0;
+            const bool current = power.conservation == requested;
+            button->setChecked(current);
+            button->setText(requested ? (current ? QObject::tr("Enabled") : QObject::tr("Enable"))
+                                      : (current ? QObject::tr("Disabled") : QObject::tr("Disable")));
+            button->setEnabled(available && !requestInProgress);
+            button->setToolTip(available ? QString() : conservationMessage(power.capability));
+        }
     };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         auto sample = watcher.result();
@@ -449,12 +452,13 @@ int main(int argc, char **argv)
         refreshPower = true;
         refresh();
     };
-    QObject::connect(conservationButton, &QPushButton::clicked, dashboard, [&] {
+    const auto changeConservation = [&](bool enabled) {
+        updateAction();
+        if (power.conservation == enabled) return;
         if (requestInProgress || power.capability != "available" || !power.conservation)
             return;
         requestInProgress = true;
         updateAction();
-        const bool enabled = !*power.conservation;
         if (simulated) {
             simulatedConservation = enabled;
             finishAction(QStringLiteral("confirmed"));
@@ -469,7 +473,11 @@ int main(int argc, char **argv)
             finishAction(reply.isError() ? QStringLiteral("unknown-outcome") : reply.value());
             pending->deleteLater();
         });
-    });
+    };
+    for (int i = 0; i < 2; ++i) {
+        QObject::connect(dashboard->conservationButtons()[i], &QPushButton::clicked, dashboard,
+                         [&, i] { changeConservation(i == 0); });
+    }
     for (auto *button : dashboard->modeButtons) {
         QObject::connect(button, &QPushButton::clicked, dashboard, [&, button] {
             const auto mode = button->property("profileId").toString();

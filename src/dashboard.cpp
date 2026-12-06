@@ -110,11 +110,11 @@ public:
             layout->setSpacing(2);
             name_->setAlignment(Qt::AlignCenter);
             layout->addWidget(name_);
-            dial_->setMinimumHeight(prominent ? 84 : 64);
+            dial_->setMinimumHeight(prominent ? 96 : 64);
             value_->setAlignment(Qt::AlignCenter);
             if (prominent) {
                 auto *instrument = new QGridLayout;
-                dial_->setMinimumHeight(114);
+                dial_->setMinimumHeight(100);
                 instrument->addWidget(dial_, 0, 0);
                 instrument->addWidget(value_, 0, 0, Qt::AlignCenter);
                 layout->addLayout(instrument);
@@ -129,6 +129,38 @@ public:
     {
         value_->setText(text);
         dial_->setFraction(fraction);
+        if (dial_->objectName() == "utilizationDial")
+            fitHeadline();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (dial_->objectName() != "utilizationDial")
+            return;
+        const int height = std::clamp(qRound(width() * .52), 104, 202);
+        if (dial_->height() != height)
+            dial_->setFixedHeight(height);
+        fitHeadline();
+    }
+
+private:
+    void fitHeadline()
+    {
+        const int diameter = std::min(width() - 10, int((dial_->height() - 8) / .82));
+        const int space = std::max(28, int(diameter * .82));
+        auto font = value_->font();
+        font.setBold(true);
+        font.setPixelSize(std::clamp(diameter / 4, 14, 54));
+        const QFontMetrics metrics(font);
+        const int needed = std::max(metrics.horizontalAdvance(QStringLiteral("100.00%")),
+                                    metrics.horizontalAdvance(value_->text()));
+        if (needed > space)
+            font.setPixelSize(std::max(10, font.pixelSize() * space / needed));
+        const auto style = QStringLiteral("font-size: %1px; font-weight: 700;").arg(font.pixelSize());
+        if (value_->styleSheet() != style)
+            value_->setStyleSheet(style);
     }
 
 private:
@@ -229,7 +261,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
 
     panelsLayout_ = new QGridLayout;
     panelsLayout_->setSpacing(14);
-    layout->addLayout(panelsLayout_);
+    layout->addLayout(panelsLayout_, 1);
 
     auto *resources = new QWidget;
     resourceMeters_ = new QBoxLayout(QBoxLayout::LeftToRight, resources);
@@ -242,14 +274,14 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     cpuCard->addWidget(cpuTemperature_, 0, Qt::AlignCenter);
     cpuClock_ = new ReadingBar(tr("CPU clock"), tr("MHz"), true);
     cpuCard->addWidget(cpuClock_);
-    cpuCard->addStretch();
+    cpuCard->setAlignment(Qt::AlignTop);
     resourceMeters_->addWidget(cpuCard->parentWidget(), 1);
     auto *ramCard = panel();
     ram_ = new Gauge(tr("RAM usage"), false, true);
     ramCard->addWidget(ram_);
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"), true);
     ramCard->addWidget(swap_);
-    ramCard->addStretch();
+    ramCard->setAlignment(Qt::AlignTop);
     resourceMeters_->addWidget(ramCard->parentWidget(), 1);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
@@ -280,12 +312,13 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     panels_[static_cast<std::size_t>(OverviewPanel::Thermals)] = thermal->parentWidget();
 
     auto *graphics = panel();
-    graphics->addWidget(label(tr("Graphics"), "panelTitle"));
+
     graphicsEmpty_ = label(tr("Waiting for GPU discovery"), "secondary");
     graphics->addWidget(graphicsEmpty_);
     graphicsDevices_ = new QGridLayout;
     graphicsDevices_->setSpacing(8);
-    graphics->addLayout(graphicsDevices_, 1);
+    graphics->addLayout(graphicsDevices_);
+    graphics->addStretch();
     panels_[static_cast<std::size_t>(OverviewPanel::Graphics)] = graphics->parentWidget();
 
     auto *power = panel();
@@ -314,12 +347,19 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     powerDetails->addWidget(batteryDetail_);
     powerBody_->addLayout(powerDetails, 3);
     auto *conservation = new QVBoxLayout;
-    conservation_ = reading(tr("Conservation"));
-    addRow(*conservation, tr("Conservation"), conservation_);
-    conservationAction_ = new QPushButton(tr("Change conservation mode"));
-    conservationAction_->setProperty("primaryAction", true);
-    conservationAction_->setEnabled(false);
-    conservation->addWidget(conservationAction_, 0, Qt::AlignLeft);
+    conservation->addWidget(label(tr("Battery conservation"), "reading"));
+    auto *choices = new QHBoxLayout;
+    for (int i = 0; i < 2; ++i) {
+        auto *button = new QPushButton(i == 0 ? tr("Enable") : tr("Disable"));
+        button->setProperty("modeControl", true);
+        button->setCheckable(true);
+        button->setEnabled(false);
+        conservationActions_[i] = button;
+        choices->addWidget(button);
+    }
+    choices->addStretch();
+    conservation->addLayout(choices);
+    conservation->setAlignment(Qt::AlignTop);
     conservationResult_ = label(QString(), "secondary");
     conservationResult_->setWordWrap(true);
     conservationResult_->hide();
@@ -328,7 +368,6 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     power->addLayout(powerBody_);
     panels_[static_cast<std::size_t>(OverviewPanel::Power)] = power->parentWidget();
     arrangePanels(2);
-    layout->addStretch();
 }
 
 void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
@@ -381,12 +420,13 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         const auto name = gpu.name.empty() ? address : QString::fromStdString(gpu.name);
         if (i == gpus_.size()) {
             auto *container = new QFrame;
-            container->setObjectName("telemetryTile");
+            container->setObjectName("graphicsDevice");
             auto *group = new QVBoxLayout(container);
-            group->setContentsMargins(10, 6, 10, 6);
+            group->setContentsMargins(0, 0, 0, 0);
+            group->setSpacing(8);
             auto *heading = label(name, "reading");
             heading->setWordWrap(true);
-            group->addWidget(heading);
+
             auto *usage = new Gauge(tr("GPU usage"), false, true);
             group->addWidget(usage);
             auto *temperature = reading(tr("GPU temperature"), "reading");
@@ -395,6 +435,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             group->addWidget(vram);
             auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
             group->addWidget(clock);
+            group->addWidget(heading);
             group->addStretch();
             gpus_.push_back({container, heading, usage, temperature, vram, clock});
         }
@@ -457,6 +498,8 @@ void Dashboard::arrangePanels(int columns)
     for (int column = 0; column < 2; ++column)
         panelsLayout_->setColumnStretch(column, column < columns ? (column == 0 ? 2 : 1) : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
+    panelsLayout_->setRowStretch(0, 2);
+    panelsLayout_->setRowStretch(columns == 2 ? 2 : 3, 1);
     panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0);
     panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 0 : 1, columns - 1);
     panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 1 : 2, 0, 1, columns);
@@ -466,12 +509,7 @@ void Dashboard::arrangePanels(int columns)
 void Dashboard::updatePower(const QString &profile, const QString &conservation)
 {
     profile_->setText(profile.isEmpty() ? tr("Unavailable") : profile);
-    conservation_->setText(conservation);
-}
-
-QPushButton *Dashboard::conservationButton() const
-{
-    return conservationAction_;
+    Q_UNUSED(conservation)
 }
 
 void Dashboard::showConservationResult(const QString &text)
@@ -565,7 +603,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         QPushButton:hover { background: @button; }
         QPushButton:focus { border-color: @accent; }
         QPushButton:pressed { background: @mid; }
-        QPushButton[modeControl="true"]:checked:enabled, QPushButton[primaryAction="true"]:enabled {
+        QPushButton[modeControl="true"]:checked, QPushButton[primaryAction="true"]:enabled {
             background: @accent;
             color: @highlightedText;
         }
