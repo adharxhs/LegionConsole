@@ -2,6 +2,7 @@
 #include "fan_curve.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -181,6 +182,63 @@ private slots:
         const auto ceilings = legion::fanCurveCeilings(points);
         QCOMPARE(ceilings[0], std::optional(4200));
         QCOMPARE(ceilings[1], std::optional(4500));
+    }
+
+    void writesOnlyTheSelectedFanTargetUnderVerifiedConditions()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString platform = "sys/devices/platform/legion/";
+        const QString hwmon = platform + "hwmon/hwmon0/";
+        const auto set = [&](const QString &path, const QByteArray &value) {
+            const auto filename = root.filePath(path);
+            QVERIFY(QDir().mkpath(QFileInfo(filename).absolutePath()));
+            QFile file(filename);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(value), value.size());
+        };
+        set("sys/class/dmi/id/product_name", "83JC\n");
+        set("sys/class/dmi/id/bios_version", "PQCN26WW\n");
+        set("sys/class/power_supply/AC/type", "Mains\n");
+        set("sys/class/power_supply/AC/online", "1\n");
+        set(platform + "powermode", "3\n");
+        set(platform + "fan_fullspeed", "0\n");
+        set(platform + "lockfancontroller", "0\n");
+        set(hwmon + "name", "legion_hwmon\n");
+        set(hwmon + "auto_points_size", "3\n");
+        set(hwmon + "fan1_max", "10000\n");
+        set(hwmon + "fan2_max", "10000\n");
+        QVERIFY(QDir().mkpath(root.filePath("sys/class/hwmon")));
+        QVERIFY(QFile::link(root.filePath(hwmon.chopped(1)), root.filePath("sys/class/hwmon/hwmon0")));
+        for (int point = 1; point <= 3; ++point) {
+            for (int fan = 1; fan <= 2; ++fan) {
+                const auto prefix = hwmon + QString("pwm%1_auto_point%2").arg(fan).arg(point);
+                set(prefix + "_temp", QByteArray::number(50 + point * 10) + '\n');
+                set(prefix + "_pwm", QByteArray::number((point + fan) * 1000 * 255 / 10000) + '\n');
+            }
+        }
+        const std::filesystem::path path = root.path().toStdString();
+        const legion::FanTarget target{1, 0, 76, 70, 3500};
+        QCOMPARE(legion::fanCurveCapability(path), "available");
+        QCOMPARE(legion::setFanTarget({0, 0, 51, 60, 2100}, path), "invalid-target");
+        QCOMPARE(legion::setFanTarget({1, 0, 76, 70, 4100}, path), "invalid-target");
+        QCOMPARE(legion::setFanTarget({1, 0, 76, 71, 3500}, path), "curve-changed");
+        QCOMPARE(legion::setFanTarget(target, path), "confirmed");
+        QCOMPARE(legion::setFanTarget(target, path), "curve-changed");
+        const auto curve = legion::readFanCurve(path);
+        QCOMPARE(curve[1].rpm[0], std::optional(3500));
+        QCOMPARE(curve[1].rpm[1], std::optional(4000));
+        QCOMPARE(curve[1].upper[0], std::optional(70));
+        set(platform + "fan_fullspeed", "1\n");
+        QCOMPARE(legion::setFanTarget(target, path), "fan-override");
+        set(platform + "fan_fullspeed", "0\n");
+        set("sys/class/power_supply/AC/online", "0\n");
+        QCOMPARE(legion::setFanTarget(target, path), "ac-required");
+        set("sys/class/power_supply/AC/online", "1\n");
+        set(platform + "powermode", "2\n");
+        QCOMPARE(legion::setFanTarget(target, path), "custom-required");
+        set("sys/class/dmi/id/bios_version", "other\n");
+        QCOMPARE(legion::setFanTarget(target, path), "unverified-device");
     }
 
     void readsActiveFanPointsAndRejectsAnIncompleteCurve()
