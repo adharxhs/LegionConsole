@@ -37,6 +37,7 @@ private:
         QWidget *container;
         QLabel *name;
         Gauge *usage;
+        QLabel *temperature;
         ReadingBar *vram;
         ReadingBar *clock;
     };
@@ -55,7 +56,6 @@ private:
     QLabel *graphicsEmpty_;
     std::vector<GpuView> gpus_;
     QLabel *cpuTemperature_;
-    QLabel *gpuTemperature_;
     QLabel *battery_;
     QLabel *batteryDetail_;
     QLabel *profile_;
@@ -66,4 +66,4 @@ private:
     QLabel *conservationResult_;
 };
 
-void applyConsoleTheme(QWidget &window);
+void applyConsoleTheme(QWidget &window, const QString &choice = {});

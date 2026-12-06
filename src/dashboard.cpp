@@ -111,9 +111,17 @@ public:
             name_->setAlignment(Qt::AlignCenter);
             layout->addWidget(name_);
             dial_->setMinimumHeight(prominent ? 84 : 64);
-            layout->addWidget(dial_);
             value_->setAlignment(Qt::AlignCenter);
-            layout->addWidget(value_);
+            if (prominent) {
+                auto *instrument = new QGridLayout;
+                dial_->setMinimumHeight(114);
+                instrument->addWidget(dial_, 0, 0);
+                instrument->addWidget(value_, 0, 0, Qt::AlignCenter);
+                layout->addLayout(instrument);
+            } else {
+                layout->addWidget(dial_);
+                layout->addWidget(value_);
+            }
         }
     }
 
@@ -213,7 +221,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     layout->setSpacing(14);
     scroll->setWidget(content);
 
-    auto *title = label(tr("System Overview"), "heading");
+    auto *title = label(tr("Overview"), "heading");
     title->setWordWrap(true);
     layout->addWidget(title);
     if (!source.isEmpty())
@@ -230,6 +238,8 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     auto *cpuCard = panel();
     cpu_ = new Gauge(tr("Overall CPU usage"), false, true);
     cpuCard->addWidget(cpu_);
+    cpuTemperature_ = reading(tr("CPU temperature"), "reading");
+    cpuCard->addWidget(cpuTemperature_, 0, Qt::AlignHCenter);
     cpuClock_ = new ReadingBar(tr("CPU clock"), tr("MHz"), true);
     cpuCard->addWidget(cpuClock_);
     resourceMeters_->addWidget(cpuCard->parentWidget(), 1);
@@ -256,10 +266,6 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
         tiles.addWidget(tile, 1);
         return value;
     };
-    auto *temperatures = new QHBoxLayout;
-    cpuTemperature_ = addTile(*temperatures, tr("CPU temperature"), "temperatureValue");
-    gpuTemperature_ = addTile(*temperatures, tr("GPU temperature"), "temperatureValue");
-    thermal->addLayout(temperatures);
     auto *fanRow = new QHBoxLayout;
     for (std::size_t i = 0; i < fans_.size(); ++i) {
         fans_[i] = new Gauge(tr("Fan %1").arg(i + 1));
@@ -324,7 +330,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     swap_->setValue(indicators.swapGiB, indicators.swapGiB && indicators.swapGiB->total == 0
                                             ? tr("Disabled") : tr("Unavailable"));
     setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
-    setTemperature(*gpuTemperature_, indicators.gpuTemperature);
+
     battery_->setText(format(snapshot[legion::Battery], "%"));
     QStringList batteryDetails;
     if (!indicators.battery.status.empty())
@@ -366,14 +372,16 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *heading = label(name, "reading");
             heading->setWordWrap(true);
             group->addWidget(heading);
-            auto *usage = new Gauge(tr("GPU usage"), true);
+            auto *usage = new Gauge(tr("GPU usage"), false, true);
             group->addWidget(usage);
+            auto *temperature = reading(tr("GPU temperature"), "reading");
+            group->addWidget(temperature, 0, Qt::AlignHCenter);
             auto *vram = new ReadingBar(tr("GPU memory"), tr("GiB"), true);
             group->addWidget(vram);
             auto *clock = new ReadingBar(tr("GPU clock"), tr("MHz"), true);
             group->addWidget(clock);
             group->addStretch();
-            gpus_.push_back({container, heading, usage, vram, clock});
+            gpus_.push_back({container, heading, usage, temperature, vram, clock});
         }
         auto &view = gpus_[i];
         if (view.name->text() != name) {
@@ -382,6 +390,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         }
         view.name->setToolTip(address);
         view.usage->setValue(gpu.runtime == "suspended" ? tr("Suspended") : format(gpu.usage, "%"), fraction(gpu.usage));
+        setTemperature(*view.temperature, gpu.temperature);
         view.vram->setValue(gpu.vram ? gpu.vram : gpu.sharedMemory);
         view.clock->setValue(gpu.clockMHz, displayMetric(gpu.currentClockMHz, tr("MHz")));
     }
@@ -413,7 +422,7 @@ void Dashboard::arrangeGraphics()
 void Dashboard::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    const int columns = event->size().width() >= 660 ? 2 : 1;
+    const int columns = event->size().width() >= 800 ? 2 : 1;
     if (columns != panelColumns_)
         arrangePanels(columns);
     resourceMeters_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
@@ -428,12 +437,12 @@ void Dashboard::arrangePanels(int columns)
     for (auto *panel : panels_)
         panelsLayout_->removeWidget(panel);
     for (int column = 0; column < 2; ++column)
-        panelsLayout_->setColumnStretch(column, column < columns ? 1 : 0);
+        panelsLayout_->setColumnStretch(column, column < columns ? (column == 0 ? 2 : 1) : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
-    panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0, 1, columns);
-    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), 1, 0);
-    panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 1 : 2, columns - 1);
-    panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 2 : 3, 0, 1, columns);
+    panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0);
+    panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 0 : 1, columns - 1);
+    panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 1 : 2, 0, 1, columns);
+    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), columns == 2 ? 2 : 3, 0, 1, columns);
 }
 
 void Dashboard::updatePower(const QString &profile, const QString &conservation)
@@ -458,22 +467,24 @@ void Dashboard::setPanelVisible(OverviewPanel panel, bool visible)
     panels_[static_cast<std::size_t>(panel)]->setVisible(visible);
 }
 
-void applyConsoleTheme(QWidget &window)
+void applyConsoleTheme(QWidget &window, const QString &choice)
 {
+    const QColor accent(choice == "glacier" ? "#79c8ff" : choice == "lilac" ? "#c4a0ff"
+                        : choice == "coral" ? "#ff967f" : "#c4f744");
     auto palette = QApplication::palette();
-    palette.setColor(QPalette::Window, QColor("#101216"));
-    palette.setColor(QPalette::WindowText, QColor("#e7edf5"));
-    palette.setColor(QPalette::Base, QColor("#151a21"));
-    palette.setColor(QPalette::AlternateBase, QColor("#1c222b"));
+    palette.setColor(QPalette::Window, QColor("#0b0c0d"));
+    palette.setColor(QPalette::WindowText, QColor("#f3f5f3"));
+    palette.setColor(QPalette::Base, QColor("#141517"));
+    palette.setColor(QPalette::AlternateBase, QColor("#1c1e20"));
     palette.setColor(QPalette::Text, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Button, QColor("#252d38"));
+    palette.setColor(QPalette::Button, QColor("#282b2c"));
     palette.setColor(QPalette::ButtonText, palette.color(QPalette::WindowText));
-    palette.setColor(QPalette::Highlight, QColor("#3b82f6"));
+    palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, QColor("#081223"));
     palette.setColor(QPalette::Link, QColor("#2dd4bf"));
-    palette.setColor(QPalette::Mid, QColor("#2b3441"));
+    palette.setColor(QPalette::Mid, QColor("#333638"));
     palette.setColor(QPalette::Shadow, QColor("#65758b"));
-    palette.setColor(QPalette::PlaceholderText, QColor("#94a3b8"));
+    palette.setColor(QPalette::PlaceholderText, QColor("#a7adae"));
     palette.setColor(QPalette::ToolTipBase, palette.color(QPalette::Base));
     palette.setColor(QPalette::ToolTipText, palette.color(QPalette::Text));
     const QColor disabledText("#8896a9");
@@ -500,13 +511,12 @@ void applyConsoleTheme(QWidget &window)
         }
         QListWidget#consoleNavigation::item:hover:!selected { background: @button; color: @text; }
         QListWidget#consoleNavigation::item:selected {
-            color: @highlightedText;
-            background: @accent;
+            color: @text; background: @alternate; border-left: 4px solid @accent;
         }
         QListWidget#consoleNavigation::item:focus { border: 1px solid @text; }
 
         QFrame#panel { background: @base; border: 1px solid @mid; border-radius: 12px; }
-        QLabel#heading, QLabel#pageHeading { font-size: 21pt; font-weight: 700; }
+        QLabel#heading, QLabel#pageHeading { font-size: 24pt; font-weight: 700; }
         QLabel#pageHeading { padding: 18px 24px 0; }
         QLabel#panelTitle { font-size: 13pt; font-weight: 600; }
         QLabel#secondary, QLabel#graphInspectionTime { color: @muted; }
@@ -612,9 +622,9 @@ void applyConsoleTheme(QWidget &window)
     };
     for (const auto &[token, role] : colors)
         style.replace(QLatin1String(token), palette.color(role).name());
-    style.replace(QStringLiteral("@accentHover"), QStringLiteral("#629bfa"));
-    style.replace(QStringLiteral("@accentPressed"), QStringLiteral("#5488db"));
-    style.replace(QStringLiteral("@accentText"), QStringLiteral("#79afff"));
+    style.replace(QStringLiteral("@accentHover"), accent.lighter(112).name());
+    style.replace(QStringLiteral("@accentPressed"), accent.darker(112).name());
+    style.replace(QStringLiteral("@accentText"), accent.name());
     style.replace(QStringLiteral("@accent"), palette.color(QPalette::Highlight).name());
     style.replace(QStringLiteral("@disabled"), palette.color(QPalette::Disabled, QPalette::ButtonText).name());
     QApplication::setPalette(palette);

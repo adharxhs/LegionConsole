@@ -310,7 +310,7 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
         auto *entry = plainLabel({}, "graphLegend");
         legends_.push_back(entry);
         legend->addWidget(entry, int(i), 1);
-        if (compact) {
+        if (compact && series_.size() == 1) {
             entry->hide();
             continue;
         }

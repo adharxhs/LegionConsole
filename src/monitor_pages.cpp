@@ -136,6 +136,7 @@ void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snaps
 {
     LiveHistory::Readings readings{
         {"cpu/total", availableValue(snapshot[legion::CpuUsage])},
+        {"cpu/temp", availableValue(snapshot[legion::CpuTemperature])},
         {"ram/percent", percentOf(indicators.ramGiB)},
         {"ram/used", indicators.ramGiB ? legion::Value{indicators.ramGiB->used} : legion::Value{}},
         {"swap/used", indicators.swapGiB && indicators.swapGiB->total > 0
@@ -143,8 +144,10 @@ void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snaps
     };
     for (const auto &[id, usage] : indicators.cores)
         readings.emplace(QStringLiteral("cpu/%1").arg(id), availableValue(usage));
-    for (const auto &gpu : indicators.gpus)
+    for (const auto &gpu : indicators.gpus) {
         readings.emplace(monitorKey("gpu", gpu.address, "usage"), availableValue(gpu.usage));
+        readings.emplace(monitorKey("gpu", gpu.address, "temperature"), availableValue(gpu.temperature));
+    }
     for (const auto &net : system.networks) {
         readings.emplace(monitorKey("net", net.key, "rx"), divide(net.download, MiB));
         readings.emplace(monitorKey("net", net.key, "tx"), divide(net.upload, MiB));
@@ -187,8 +190,8 @@ MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
 CpuPage::CpuPage(const LiveHistory &history)
 {
     auto *overview = card(*body_);
-    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}}, 100, true);
-    total_->setKeys({"cpu/total"});
+    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
+    total_->setKeys({"cpu/total", "cpu/temp"});
     overview->addWidget(total_);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
     overview->addWidget(summary_);
@@ -313,8 +316,8 @@ MemoryPage::MemoryPage(const LiveHistory &history)
     auto *memory = card(*body_);
     values_ = details(*memory, std::array{tr("RAM used"), tr("RAM available"), tr("RAM total"), tr("RAM cache"),
                                          tr("Swap used"), tr("Swap free"), tr("Swap total")});
-    ram_ = new LiveGraph(history, tr("RAM history"), {{tr("Used RAM"), "GiB"}});
-    ram_->setKeys({"ram/used"});
+    ram_ = new LiveGraph(history, tr("RAM history"), {{tr("Used RAM"), "%"}}, 100, true);
+    ram_->setKeys({"ram/percent"});
     swap_ = new LiveGraph(history, tr("Swap history"), {{tr("Used swap"), "GiB"}});
     swap_->setKeys({"swap/used"});
     card(*body_)->addWidget(ram_);
@@ -325,7 +328,6 @@ void MemoryPage::updateReadings(const legion::Indicators &indicators, const legi
 {
     const auto ram = indicators.ramGiB;
     const auto swap = indicators.swapGiB;
-    ram_->setMinimumCeiling(ram ? ram->total : 0);
     swap_->setMinimumCeiling(swap ? swap->total : 0);
     const std::array values{
         ram ? legion::Value{ram->used} : legion::Value{}, divide(system.availableMemory, GiB),
@@ -366,8 +368,8 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
             layout->addWidget(view.state);
             view.details = details(*layout, std::array{tr("VRAM"), tr("Shared memory"), tr("Graphics clock"),
                                                         tr("Temperature"), tr("Power draw")});
-            view.load = new LiveGraph(history_, tr("GPU utilization"), {{tr("Usage"), "%"}}, 100);
-            view.load->setKeys({monitorKey("gpu", gpu.address, "usage")});
+            view.load = new LiveGraph(history_, tr("GPU utilization"), {{tr("Usage"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
+            view.load->setKeys({monitorKey("gpu", gpu.address, "usage"), monitorKey("gpu", gpu.address, "temperature")});
             layout->addWidget(view.load);
         }
         view.title->setText(gpu.name.empty() ? address : text(gpu.name));

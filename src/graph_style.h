@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QPen>
+#include <QApplication>
+#include <QPalette>
 
 #include <array>
 
@@ -19,7 +21,7 @@ inline QPen telemetrySeriesPen(std::size_t index)
         Style{"#a7d96b", Qt::CustomDashLine}
     };
     const auto &style = styles.at(index % styles.size());
-    QPen pen(QColor(style.color), 2, style.pattern, Qt::FlatCap);
+    QPen pen(index == 0 ? QApplication::palette().highlight().color() : QColor(style.color), 2, style.pattern, Qt::FlatCap);
     if (style.pattern == Qt::CustomDashLine)
         pen.setDashPattern({7, 2, 2, 2});
     return pen;

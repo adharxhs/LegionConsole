@@ -302,7 +302,20 @@ int main(int argc, char **argv)
         settings.setValue(clockSetting, use24Hour);
     });
 
-    applyConsoleTheme(window);
+    auto *accentChoice = new QComboBox;
+    accentChoice->addItem(QObject::tr("Lime green"), "lime");
+    accentChoice->addItem(QObject::tr("Glacier blue"), "glacier");
+    accentChoice->addItem(QObject::tr("Lilac"), "lilac");
+    accentChoice->addItem(QObject::tr("Coral"), "coral");
+    accentChoice->setAccessibleName(QObject::tr("Accent palette"));
+    accentChoice->setCurrentIndex(qMax(0, accentChoice->findData(settings.value("appearance/accent", "lime"))));
+    settingsForm->addRow(QObject::tr("Accent palette"), accentChoice);
+    applyConsoleTheme(window, accentChoice->currentData().toString());
+    QObject::connect(accentChoice, &QComboBox::currentIndexChanged, preferences, [&] {
+        const auto choice = accentChoice->currentData().toString();
+        settings.setValue("appearance/accent", choice);
+        applyConsoleTheme(window, choice);
+    });
 
     struct PanelPreference {
         OverviewPanel panel;
