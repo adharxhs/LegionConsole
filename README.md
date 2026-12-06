@@ -2,12 +2,13 @@
 
 Legion Console is a Linux Task Manager and control console for Lenovo Legion and LOQ laptops. Standard CPU, memory, process, network, and storage monitoring uses Linux interfaces and works without LenovoLegionLinux. Optional laptop controls and sensors are available when the app detects the corresponding driver and capabilities.
 
-- **Overview, CPU, and Memory** show live CPU and RAM graphs, expandable logical CPU histories, clocks, temperatures, RAM cache, and separate swap history.
+- **Overview** shows live utilization meters, temperatures, fan speeds, and battery status. **CPU** and **Memory** provide live CPU and RAM graphs, expandable logical CPU histories, RAM cache, and separate swap history.
 - **GPU** shows each detected adapter and its driver readings. The NVIDIA query runs only when the app can verify that all detected NVIDIA adapters are already active.
 - **Processes** supports flat and tree views, search, sorting, and recent CPU and resident-memory history. Process CPU uses 100% for one fully loaded logical CPU. Disk and GPU readings depend on driver support and Linux permissions. End and Force stop use the selected process identity and Linux PID descriptors under the signed-in user's permissions.
 - **Network** shows measured throughput separately from link speed. NetworkManager can supply Wi-Fi signal and connection details and continues to manage the Wi-Fi radio control.
 - **Storage** separates physical drive activity from space on local mounted volumes. The aggregate counts physical drives once, including I/O on their partitions.
-- **Battery & Power**, **Fans**, **Display & Lighting**, and **Audio** keep the existing capability checks and controls. Battery temperature appears when Linux exposes the battery sensor.
+- **Battery & Power**, **Display & Lighting**, and **Audio** keep the existing capability checks and controls. Battery temperature appears when Linux exposes the battery sensor.
+- **Fans** shows the active fan curve. On the LOQ 83JC with BIOS PQCN26WW and compatible LenovoLegionLinux interfaces, connect AC power and use Custom mode to edit individual fan targets. Drag a marker or enter a speed in 100 RPM steps. Each change requires confirmation and Polkit authorization. Editing keeps the existing temperature thresholds and the first and last fan targets. Firmware may reload its own curve when the power mode changes.
 - **History** keeps the combined CPU, GPU, and fan graph and CSV export. The live graphs on the monitoring tabs retain up to five minutes in memory, including gaps for unavailable readings.
 
 ## Build and run
@@ -45,7 +46,7 @@ cpack --config build/CPackConfig.cmake -G RPM -B build/packages
 sudo dnf install ./build/packages/legion-console-0.2.0-*.rpm
 ```
 
-Open **Legion Console** from the application menu. The package installs the app, launcher, icon, and D-Bus-activated hardware service with its Polkit action. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.
+Open **Legion Console** from the application menu. The package installs the app, launcher, icon, and D-Bus-activated hardware service with its Polkit actions. LenovoLegionLinux is managed independently. The RPM is built for the Fedora release and architecture of the build host.
 
 ## Physical read-only smoke test
 

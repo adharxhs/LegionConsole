@@ -4,6 +4,8 @@
 #include "network_page.h"
 
 #include <QLabel>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -22,7 +24,7 @@ private slots:
     void loadsFanCurveBeforeOpeningPage()
     {
         FanPage page(true);
-        auto *points = page.findChild<QComboBox *>();
+        auto *points = page.findChild<QComboBox *>("fanCurvePoint");
         QVERIFY(points);
         QTRY_COMPARE(points->count(), 7);
         QCOMPARE(page.curveCeilings()[0], std::optional(4200));
@@ -52,6 +54,39 @@ private slots:
         points->setCurrentIndex(2);
         QCOMPARE(target->value(), 1500);
         QCOMPARE(page.curveCeilings()[0], std::optional(4200));
+        auto *fans = page.findChild<QComboBox *>("fanCurveFan");
+        QVERIFY(fans);
+        fans->setCurrentIndex(1);
+        QCOMPARE(target->value(), 1500);
+        fans->setCurrentIndex(0);
+        points->setCurrentIndex(6);
+        QVERIFY(!target->isEnabled());
+        points->setCurrentIndex(2);
+        QVERIFY(target->isEnabled());
+
+        page.resize(485, 480);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *scroll = page.findChild<QScrollArea *>();
+        QVERIFY(scroll);
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        auto *plot = page.findChild<QWidget *>("fanCurvePlot");
+        QVERIFY(plot && plot->isVisible());
+        // Drag the simulated Fan 1 point at step 3 from 1500 to 1700 RPM.
+        const auto area = QRectF(plot->rect()).adjusted(54, 14, -22, -29);
+        const int x = qRound(area.left() + area.width() / 3);
+        const auto y = [&](int rpm) { return qRound(area.bottom() - area.height() * rpm / 4500); };
+        QTest::mousePress(plot, Qt::LeftButton, {}, {x, y(1500)});
+        QTest::mouseMove(plot, {x, y(1700)});
+        QCOMPARE(target->value(), 1700);
+        answer(QMessageBox::Yes);
+        QTest::mouseRelease(plot, Qt::LeftButton, {}, {x, y(1700)});
+        QTRY_VERIFY(!review->isEnabled());
+        points->setCurrentIndex(1);
+        points->setCurrentIndex(2);
+        QCOMPARE(target->value(), 1700);
+        fans->setCurrentIndex(1);
+        QCOMPARE(target->value(), 1500);
     }
 
     void navigatesAndChangesSimulatedControlsDirectly()

@@ -80,7 +80,7 @@ if(LEGION_BUILD_GUI)
     endif()
     add_executable(legion-console-hardware src/control/service.cpp)
     set_target_properties(legion-console-hardware PROPERTIES AUTOMOC ON)
-    target_link_libraries(legion-console-hardware PRIVATE legion_charging Qt6::DBus)
+    target_link_libraries(legion-console-hardware PRIVATE legion_charging legion_telemetry Qt6::DBus)
 
     include(GNUInstallDirs)
     install(TARGETS legion-console-hardware RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})

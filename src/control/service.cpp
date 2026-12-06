@@ -1,5 +1,6 @@
 #include "charging.h"
 #include "charging_bus.h"
+#include "fan_curve.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -8,6 +9,8 @@
 #include <QDBusMessage>
 #include <QProcess>
 #include <QTimer>
+
+#include <functional>
 
 class HardwareService final : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -21,11 +24,37 @@ public slots:
 
     Q_SCRIPTABLE QString SetConservationMode(bool enabled)
     {
-        if (!calledFromDBus() || !message().service().startsWith(':'))
-            return QStringLiteral("denied");
         const auto capability = charging_.capability();
         if (capability != "available")
             return capability;
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-conservation"),
+                         [this, enabled] { return charging_.setConservationMode(enabled); });
+    }
+
+    Q_SCRIPTABLE QString FanCurveCapability() const
+    {
+        return QString::fromLatin1(legion::fanCurveCapability());
+    }
+
+    Q_SCRIPTABLE QString SetFanTarget(int point, int fan, int currentPwm, int temperature, int rpm)
+    {
+        if (point < 1 || point > 8 || fan < 0 || fan > 1 || currentPwm < 0 || currentPwm > 255
+            || temperature < 0 || temperature > 127 || rpm < 0 || rpm > 10000 || rpm % 100 != 0)
+            return QStringLiteral("invalid-target");
+        const auto capability = FanCurveCapability();
+        if (capability != "available")
+            return capability;
+        const legion::FanTarget target{point, fan, currentPwm, temperature, rpm};
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"), [target] {
+            return QString::fromLatin1(legion::setFanTarget(target));
+        });
+    }
+
+private:
+    QString authorize(const QString &action, std::function<QString()> operation)
+    {
+        if (!calledFromDBus() || !message().service().startsWith(':'))
+            return QStringLiteral("denied");
         if (authorizing_)
             return QStringLiteral("busy");
 
@@ -37,8 +66,7 @@ public slots:
         auto *authorization = new QProcess(this);
         authorization->setProgram(QStringLiteral("/usr/bin/pkcheck"));
         auto arguments = QStringList{QStringLiteral("--action-id"),
-            QStringLiteral("io.github.adharxhs.LegionConsole.set-conservation"),
-            QStringLiteral("--system-bus-name"), request.service()};
+            action, QStringLiteral("--system-bus-name"), request.service()};
         if (request.isInteractiveAuthorizationAllowed())
             arguments.append(QStringLiteral("--allow-user-interaction"));
         authorization->setArguments(arguments);
@@ -59,7 +87,7 @@ public slots:
                 reply(QStringLiteral("authorization-unavailable"));
         });
         connect(authorization, &QProcess::finished, authorization,
-                [this, timeout, request, bus, enabled, reply](int code, QProcess::ExitStatus exit) {
+                [timeout, request, bus, operation = std::move(operation), reply](int code, QProcess::ExitStatus exit) {
             if (!timeout->isActive()) {
                 reply(QStringLiteral("authorization-timeout"));
             } else if (exit != QProcess::NormalExit) {
@@ -67,7 +95,7 @@ public slots:
             } else if (code == 0) {
                 const auto connected = bus.interface()->isServiceRegistered(request.service());
                 reply(connected.isValid() && connected.value()
-                          ? charging_.setConservationMode(enabled) : QStringLiteral("denied"));
+                          ? operation() : QStringLiteral("denied"));
             } else if (code == 1 || code == 2 || code == 3) {
                 reply(QStringLiteral("denied"));
             } else {
@@ -79,7 +107,6 @@ public slots:
         return {};
     }
 
-private:
     legion::Charging charging_;
     bool authorizing_ = false;
 };

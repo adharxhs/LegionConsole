@@ -86,6 +86,7 @@ struct PowerStatus {
     QString profile;
     std::optional<bool> conservation;
     QString capability;
+    QString fanCondition;
 };
 
 struct DashboardSample {
@@ -151,7 +152,8 @@ PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario, bool simu
     const QDBusReply<QString> support = QDBusConnection::systemBus().call(
         hardwareCall(QStringLiteral("ConservationCapability")), QDBus::Block, 900);
     return {profile.isEmpty() ? QObject::tr("Unavailable") : profile, conservation,
-            support.isValid() ? support.value() : QStringLiteral("service-unavailable")};
+            support.isValid() ? support.value() : QStringLiteral("service-unavailable"),
+            QString::fromLatin1(legion::fanCurveCapability())};
 }
 
 }
@@ -361,7 +363,7 @@ int main(int argc, char **argv)
         storage->updateReadings(sample.system);
         if (sample.power && sample.powerRevision == powerRevision) {
             power = *sample.power;
-            fans->updateProfile(power.profile);
+            fans->updateContext(power.profile, power.fanCondition);
             dashboard->updatePower(power.profile, conservationText(power.conservation));
             if (power.capability != "available")
                 dashboard->showConservationResult(conservationMessage(power.capability));
