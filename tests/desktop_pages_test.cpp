@@ -27,7 +27,31 @@ private slots:
         QTRY_COMPARE(points->count(), 7);
         QCOMPARE(page.curveCeilings()[0], std::optional(4200));
         QCOMPARE(page.curveCeilings()[1], std::optional(4500));
-        QVERIFY(page.findChildren<QPushButton *>().isEmpty());
+        points->setCurrentIndex(2);
+        auto *target = page.findChild<QSpinBox *>("fanTargetRpm");
+        QVERIFY(target);
+        QCOMPARE(target->value(), 1400);
+        target->setValue(1500);
+        auto *review = page.findChild<QPushButton *>("reviewFanTarget");
+        QVERIFY(review && review->isEnabled());
+        const auto answer = [&page](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, &page, [&page, choice] {
+                auto *dialog = page.findChild<QMessageBox *>();
+                if (dialog)
+                    dialog->button(choice)->click();
+            });
+        };
+        answer(QMessageBox::Cancel);
+        review->click();
+        QVERIFY(review->isEnabled());
+        answer(QMessageBox::Yes);
+        review->click();
+        QTRY_VERIFY(!review->isEnabled());
+        QCOMPARE(target->value(), 1500);
+        points->setCurrentIndex(1);
+        points->setCurrentIndex(2);
+        QCOMPARE(target->value(), 1500);
+        QCOMPARE(page.curveCeilings()[0], std::optional(4200));
     }
 
     void navigatesAndChangesSimulatedControlsDirectly()

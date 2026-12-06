@@ -154,6 +154,8 @@ private slots:
         const auto *overviewScroll = overview->findChild<QScrollArea *>();
         QVERIFY(overviewScroll);
         QCOMPARE(overviewScroll->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(overview->findChildren<QWidget *>("livePlot").isEmpty());
+        QVERIFY(!overview->findChild<QComboBox *>());
         const auto overviewGraphs = overview->findChildren<QLabel *>("monitorHeadline");
         QCOMPARE(overviewGraphs.size(), 2);
         QCOMPARE(overview->findChildren<QWidget *>("utilizationDial").size(), 2);
