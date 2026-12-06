@@ -219,7 +219,7 @@ int main(int argc, char **argv)
     window.setMinimumSize(650, 480);
 
     const auto source = simulated ? QObject::tr("Simulation · %1").arg(mode) : QString();
-    auto *dashboard = new Dashboard(source, monitorHistory);
+    auto *dashboard = new Dashboard(source);
     auto *navigation = new ConsoleNavigation;
     window.setCentralWidget(navigation);
     navigation->addPage(dashboard, QObject::tr("Overview"), "overview", false);
@@ -354,7 +354,6 @@ int main(int argc, char **argv)
         auto sample = watcher.result();
         history->record(sample.telemetry);
         recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
-        dashboard->refreshGraphs();
         cpu->updateReadings(sample.telemetry, sample.indicators, sample.system);
         memory->updateReadings(sample.indicators, sample.system);
         processes->updateReadings(sample.system);

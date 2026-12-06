@@ -71,7 +71,7 @@ private slots:
         window.setMinimumSize(650, 480);
         auto *navigation = new ConsoleNavigation;
         window.setCentralWidget(navigation);
-        auto *overview = new Dashboard({}, history);
+        auto *overview = new Dashboard({});
         auto *cpu = new CpuPage(history);
         auto *memory = new MemoryPage(history);
         auto *gpu = new GraphicsPage(history);
@@ -141,7 +141,6 @@ private slots:
         if (!physical)
             indicators.battery.status = "Charging with battery conservation enabled until the upper threshold is reached";
         overview->updateReadings(snapshot, indicators);
-        overview->refreshGraphs();
         if (!physical)
             overview->updatePower("Balanced", "Enabled");
         cpu->updateReadings(snapshot, indicators, current);
@@ -156,12 +155,12 @@ private slots:
         QCOMPARE(overviewScroll->horizontalScrollBar()->maximum(), 0);
         QVERIFY(overview->findChildren<QWidget *>("livePlot").isEmpty());
         QVERIFY(!overview->findChild<QComboBox *>());
-        const auto overviewGraphs = overview->findChildren<QLabel *>("monitorHeadline");
-        QCOMPARE(overviewGraphs.size(), 2);
+        const auto overviewValues = overview->findChildren<QLabel *>("monitorHeadline");
+        QCOMPARE(overviewValues.size(), 2);
         QCOMPARE(overview->findChildren<QWidget *>("utilizationDial").size(), 2);
         QCOMPARE(cpu->findChildren<QWidget *>("utilizationDial").size(), 1);
         QCOMPARE(cpu->findChildren<QToolButton *>("coreUsageCell").size(), qsizetype(indicators.cores.size()));
-        for (const auto *label : overviewGraphs) {
+        for (const auto *label : overviewValues) {
             QVERIFY(label->text().contains('%'));
             QVERIFY(overview->rect().contains(label->mapTo(overview, label->rect().bottomRight())));
         }

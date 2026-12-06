@@ -4,7 +4,6 @@
 #include "ui_format.h"
 
 #include <QFrame>
-#include <QComboBox>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
@@ -87,11 +86,13 @@ QString format(legion::Reading value, const QString &unit)
 
 class Gauge final : public QWidget {
 public:
-    explicit Gauge(const QString &name, bool compact = false)
+    explicit Gauge(const QString &name, bool compact = false, bool prominent = false)
     {
         name_ = label(name, "secondary");
-        value_ = reading(name, "metricValue");
+        value_ = reading(name, prominent ? "monitorHeadline" : "metricValue");
         dial_ = new MeterDial;
+        if (prominent)
+            dial_->setObjectName("utilizationDial");
         if (compact) {
             auto *row = new QHBoxLayout(this);
             row->setContentsMargins(0, 0, 0, 0);
@@ -109,7 +110,7 @@ public:
             layout->setSpacing(2);
             name_->setAlignment(Qt::AlignCenter);
             layout->addWidget(name_);
-            dial_->setMinimumHeight(64);
+            dial_->setMinimumHeight(prominent ? 84 : 64);
             layout->addWidget(dial_);
             value_->setAlignment(Qt::AlignCenter);
             layout->addWidget(value_);
@@ -196,7 +197,7 @@ void setTemperature(QLabel &label, legion::Reading value)
 
 }
 
-Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget *parent)
+Dashboard::Dashboard(const QString &source, QWidget *parent)
     : QWidget(parent)
 {
     auto *outer = new QVBoxLayout(this);
@@ -212,46 +213,32 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
     layout->setSpacing(14);
     scroll->setWidget(content);
 
-    auto *header = new QHBoxLayout;
-    auto *titleStack = new QVBoxLayout;
     auto *title = label(tr("System Overview"), "heading");
     title->setWordWrap(true);
-    titleStack->addWidget(title);
+    layout->addWidget(title);
     if (!source.isEmpty())
-        titleStack->addWidget(label(source, "telemetrySource"), 0, Qt::AlignLeft);
-    header->addLayout(titleStack, 1);
-    auto *range = new QComboBox;
-    range->setAccessibleName(tr("Overview graph time range"));
-    configureLiveTimeRanges(*range);
-    header->addWidget(range, 0, Qt::AlignTop);
-    layout->addLayout(header);
+        layout->addWidget(label(source, "telemetrySource"), 0, Qt::AlignLeft);
 
     panelsLayout_ = new QGridLayout;
     panelsLayout_->setSpacing(14);
     layout->addLayout(panelsLayout_);
 
     auto *resources = new QWidget;
-    resourceGraphs_ = new QBoxLayout(QBoxLayout::LeftToRight, resources);
-    resourceGraphs_->setContentsMargins(0, 0, 0, 0);
-    resourceGraphs_->setSpacing(14);
+    resourceMeters_ = new QBoxLayout(QBoxLayout::LeftToRight, resources);
+    resourceMeters_->setContentsMargins(0, 0, 0, 0);
+    resourceMeters_->setSpacing(14);
     auto *cpuCard = panel();
-    cpu_ = new LiveGraph(history, tr("Overall CPU usage"), {{tr("Utilization"), "%"}}, 100, true, true);
-    cpu_->setKeys({"cpu/total"});
+    cpu_ = new Gauge(tr("Overall CPU usage"), false, true);
     cpuCard->addWidget(cpu_);
     cpuClock_ = new ReadingBar(tr("CPU clock"), tr("MHz"), true);
     cpuCard->addWidget(cpuClock_);
-    resourceGraphs_->addWidget(cpuCard->parentWidget(), 1);
+    resourceMeters_->addWidget(cpuCard->parentWidget(), 1);
     auto *ramCard = panel();
-    ram_ = new LiveGraph(history, tr("RAM usage"), {{tr("Used RAM"), "%"}}, 100, true, true);
-    ram_->setKeys({"ram/percent"});
-    connect(range, &QComboBox::currentIndexChanged, this, [this](int index) {
-        cpu_->setTimeRangeIndex(index);
-        ram_->setTimeRangeIndex(index);
-    });
+    ram_ = new Gauge(tr("RAM usage"), false, true);
     ramCard->addWidget(ram_);
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"), true);
     ramCard->addWidget(swap_);
-    resourceGraphs_->addWidget(ramCard->parentWidget(), 1);
+    resourceMeters_->addWidget(ramCard->parentWidget(), 1);
     panels_[static_cast<std::size_t>(OverviewPanel::Processor)] = resources;
 
     auto *thermal = panel();
@@ -326,6 +313,12 @@ Dashboard::Dashboard(const QString &source, const LiveHistory &history, QWidget 
 void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators)
 {
     using enum legion::Status;
+    const auto cpu = snapshot[legion::CpuUsage];
+    cpu_->setValue(format(cpu, "%"), cpu.status == Available ? std::optional(cpu.value / 100) : std::nullopt);
+    std::optional<double> ram;
+    if (indicators.ramGiB && indicators.ramGiB->total > 0)
+        ram = indicators.ramGiB->used / indicators.ramGiB->total;
+    ram_->setValue(ram ? formatNumber(*ram * 100) + "%" : tr("Unavailable"), ram);
     cpuClock_->setValue(indicators.cpuClockMHz);
     ram_->setToolTip(tr("RAM  %1").arg(displayCapacity(indicators.ramGiB, tr("GiB"))));
     swap_->setValue(indicators.swapGiB, indicators.swapGiB && indicators.swapGiB->total == 0
@@ -423,7 +416,7 @@ void Dashboard::resizeEvent(QResizeEvent *event)
     const int columns = event->size().width() >= 660 ? 2 : 1;
     if (columns != panelColumns_)
         arrangePanels(columns);
-    resourceGraphs_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    resourceMeters_->setDirection(event->size().width() < 410 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     powerBody_->setDirection(columns == 2 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     if (event->size().width() != event->oldSize().width())
         arrangeGraphics();
@@ -441,12 +434,6 @@ void Dashboard::arrangePanels(int columns)
     panelsLayout_->addWidget(widget(OverviewPanel::Thermals), 1, 0);
     panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 1 : 2, columns - 1);
     panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 2 : 3, 0, 1, columns);
-}
-
-void Dashboard::refreshGraphs()
-{
-    cpu_->refresh();
-    ram_->refresh();
 }
 
 void Dashboard::updatePower(const QString &profile, const QString &conservation)

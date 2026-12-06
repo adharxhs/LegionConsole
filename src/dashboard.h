@@ -5,8 +5,6 @@
 #include <QWidget>
 
 class Gauge;
-class LiveGraph;
-class LiveHistory;
 class QGridLayout;
 class QBoxLayout;
 class QLabel;
@@ -19,8 +17,7 @@ enum class OverviewPanel : std::size_t { Processor, Thermals, Graphics, Power, C
 
 class Dashboard final : public QWidget {
 public:
-    Dashboard(const QString &source, const LiveHistory &history, QWidget *parent = nullptr);
-    void refreshGraphs();
+    explicit Dashboard(const QString &source, QWidget *parent = nullptr);
     void updateReadings(const legion::Snapshot &snapshot, const legion::Indicators &indicators);
     void updatePower(const QString &profile, const QString &conservation);
     QPushButton *conservationButton() const;
@@ -47,10 +44,10 @@ private:
     std::array<QWidget *, static_cast<std::size_t>(OverviewPanel::Count)> panels_;
     QGridLayout *panelsLayout_;
     int panelColumns_ = 2;
-    QBoxLayout *resourceGraphs_;
+    QBoxLayout *resourceMeters_;
     QBoxLayout *powerBody_;
-    LiveGraph *cpu_;
-    LiveGraph *ram_;
+    Gauge *cpu_;
+    Gauge *ram_;
     ReadingBar *cpuClock_;
     ReadingBar *swap_;
     std::array<Gauge *, 3> fans_;
