@@ -260,7 +260,27 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(24, 20, 24, 24);
     layout->setSpacing(14);
+    auto *monitor = new QFrame;
+    monitor->setObjectName("panel");
+    auto *monitorLayout = new QVBoxLayout(monitor);
+    monitorLayout->setContentsMargins(16, 14, 16, 14);
+    auto *modeRow = new QHBoxLayout;
+    modeStatus_ = new QLabel;
+    modeStatus_->setObjectName("panelTitle");
+    modeStatus_->setWordWrap(true);
+    switchCustom_ = new QPushButton(tr("Switch to Custom to edit"));
+    switchCustom_->setObjectName("switchFanCustomMode");
+    switchCustom_->setEnabled(false);
+    modeRow->addWidget(modeStatus_, 1);
+    modeRow->addWidget(switchCustom_);
+    monitorLayout->addLayout(modeRow);
+    speedHistory_ = new LiveGraph(history_, tr("Fan speed history"), {{tr("Fan 1"), "RPM"}, {tr("Fan 2"), "RPM"}});
+    speedHistory_->setObjectName("fanSpeedHistory");
+    monitorLayout->addWidget(speedHistory_, 1);
+    layout->addWidget(monitor, 1);
+
     auto *curveCard = new QFrame;
+    curveCard_ = curveCard;
     curveCard->setObjectName("panel");
     auto *curveLayout = new QVBoxLayout(curveCard);
     curveLayout->setContentsMargins(16, 14, 16, 14);
@@ -277,6 +297,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     layout->addWidget(curveCard, 1);
 
     auto *pointDetails = new QFrame;
+    pointDetails_ = pointDetails;
     pointDetails->setObjectName("panel");
     auto *pointLayout = new QVBoxLayout(pointDetails);
     pointLayout->setContentsMargins(16, 14, 16, 14);
@@ -297,7 +318,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     auto *lanes = new QWidget;
     faderLayout_ = new QHBoxLayout(lanes);
     bank->setWidget(lanes);
-    pointLayout->addWidget(bank);
+    pointLayout->addWidget(bank, 1);
 
     auto *form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -353,14 +374,16 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     feedback_ = new QLabel;
     feedback_->setWordWrap(true);
     pointLayout->addWidget(feedback_);
-    layout->addWidget(pointDetails);
-    pointDetails->hide();
+    layout->addWidget(pointDetails, 1);
+    syncModeView();
 
     connect(points_, &QComboBox::currentIndexChanged, this, &FanPage::showPoint);
     connect(fans_, &QComboBox::currentIndexChanged, this, &FanPage::showPoint);
     connect(target_, &QSpinBox::valueChanged, this, &FanPage::updateDraft);
     connect(review_, &QPushButton::clicked, this, &FanPage::confirmTarget);
     preview_->selectPoint = [this](int point, int fan) {
+        if (profile_ != "custom")
+            return false;
         points_->setCurrentIndex(point);
         fans_->setCurrentIndex(simulated_ ? fan : 0);
         return target_->isEnabled();
@@ -390,7 +413,7 @@ const std::array<std::optional<int>, 2> &FanPage::curveCeilings() const
 void FanPage::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    if (!simulated_ && !watcher_.isRunning() && !writing_)
+    if (!simulated_ && curve_.empty() && !watcher_.isRunning() && !writing_)
         loadCurve();
 }
 
@@ -401,17 +424,55 @@ void FanPage::setSettings(QSettings &settings)
 
 void FanPage::updateContext(const QString &profile, const QString &fanCondition)
 {
-    if (simulated_ || (profile_ == profile && fanCondition_ == fanCondition))
+    if (profile_ == profile && fanCondition_ == fanCondition)
         return;
     if (profile_ != profile)
         reapplyPending_ = profile == "custom";
     profile_ = profile;
     fanCondition_ = fanCondition;
+    syncModeView();
+    if (simulated_)
+        return;
     ceilings_ = {};
     if (watcher_.isRunning() || writing_)
         reload_ = true;
     else
         loadCurve();
+}
+
+void FanPage::syncModeView()
+{
+    const bool custom = profile_ == "custom";
+    const auto mode = custom ? tr("Custom")
+        : profile_ == "performance" ? tr("Performance")
+        : profile_ == "balanced" ? tr("Balanced")
+        : profile_ == "low-power" ? tr("Quiet")
+        : profile_ == "max-power" ? tr("Extreme") : tr("Unknown");
+    modeStatus_->setText(tr("%1 mode · fan readings").arg(mode));
+    curveCard_->setVisible(custom);
+    pointDetails_->setVisible(custom && !curve_.empty());
+    switchCustom_->setVisible(!custom);
+    speedHistory_->setKeys({profile_ + "/fan1", profile_ + "/fan2"});
+}
+
+void FanPage::setCustomAvailable(bool available, bool switching)
+{
+    switchCustom_->setEnabled(available && !switching);
+    switchCustom_->setText(switching ? tr("Switching mode…") : tr("Switch to Custom to edit"));
+    switchCustom_->setToolTip(available ? QString() : tr("Custom mode requires a supported laptop on AC power."));
+}
+
+void FanPage::showProfileResult(const QString &message)
+{
+    if (!message.isEmpty())
+        modeStatus_->setText(message);
+}
+
+void FanPage::recordReadings(qint64 timestamp, const legion::Snapshot &snapshot)
+{
+    history_.record(timestamp, {{profile_ + "/fan1", availableValue(snapshot[legion::FanSpeed])},
+                               {profile_ + "/fan2", availableValue(snapshot[legion::SecondFanSpeed])}});
+    speedHistory_->refresh();
 }
 
 void FanPage::loadCurve()
@@ -482,7 +543,7 @@ void FanPage::showCurve(Reading reading)
     status_->setText(status);
     preview_->setPoints(curve_, top);
     preview_->setVisible(!curve_.empty());
-    points_->parentWidget()->setVisible(!curve_.empty());
+    syncModeView();
     const QSignalBlocker block(points_);
     const int prior = points_->currentIndex();
     points_->clear();
@@ -553,7 +614,7 @@ void FanPage::showPoint()
 {
     const int index = points_->currentIndex();
     const int selectedFan = fans_->currentIndex();
-    const bool editable = capability_ == "available" && !writing_;
+    const bool editable = profile_ == "custom" && capability_ == "available" && !writing_;
     const auto range = legion::fanTargetRange(draftCurve_, index, selectedFan);
     const bool active = editable && range && range->first < range->second;
     fans_->setEnabled(editable);

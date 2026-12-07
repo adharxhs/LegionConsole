@@ -119,7 +119,8 @@ ProcessPage::ProcessPage(const LiveHistory &history, bool simulated) : simulated
     selectionLabel_->setWordWrap(true);
     selectionLabel_->setObjectName("panelTitle");
     body_->insertWidget(5, selectionLabel_);
-    auto *plots = new QFrame;
+    plots_ = new QFrame;
+    auto *plots = plots_;
     plots->setObjectName("panel");
     auto *layout = new QGridLayout(plots);
     layout->setContentsMargins(14, 12, 14, 12);
@@ -127,7 +128,9 @@ ProcessPage::ProcessPage(const LiveHistory &history, bool simulated) : simulated
     ram_ = new LiveGraph(history, tr("Resident memory"), {{tr("RAM"), "MiB"}});
     layout->addWidget(cpu_, 0, 0);
     layout->addWidget(ram_, 1, 0);
-    body_->insertWidget(6, plots);
+    layout->setRowStretch(0, 1);
+    layout->setRowStretch(1, 1);
+    body_->insertWidget(6, plots, 1);
 
     connect(search_, &QLineEdit::textChanged, this, [this] {
         filterRows();
@@ -285,6 +288,7 @@ void ProcessPage::showSelection()
     const auto found = selection_ ? rows_.find(*selection_) : rows_.end();
     const bool visible = found != rows_.end() && !found->second->isHidden();
     const bool actionable = visible && selection_->pid > 1 && selection_->pid != getpid();
+    plots_->setVisible(visible);
     terminate_->setEnabled(actionable);
     force_->setEnabled(actionable);
     selectionLabel_->setText(visible ? tr("%1  ·  PID %2").arg(found->second->text(Name)).arg(selection_->pid)

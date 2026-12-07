@@ -145,10 +145,21 @@ PowerStatus readPowerStatus(bool simulated, legion::Scenario scenario, bool simu
         return {QObject::tr("Unavailable"), std::nullopt, QStringLiteral("control-unavailable")};
     }
 
-    QFile profileFile(QStringLiteral("/sys/firmware/acpi/platform_profile"));
+    const auto readProfileAttribute = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(256)).trimmed() : QString();
+    };
+    const QDir profiles(QStringLiteral("/sys/devices/platform/legion/platform-profile"));
     QString profile;
-    if (profileFile.open(QIODevice::ReadOnly))
-        profile = QString::fromUtf8(profileFile.read(4096)).trimmed();
+    for (const auto &entry : profiles.entryList({"platform-profile-*"}, QDir::Dirs)) {
+        const auto path = profiles.filePath(entry);
+        if (readProfileAttribute(path + "/name") == "lenovo-legion") {
+            profile = readProfileAttribute(path + "/profile");
+            break;
+        }
+    }
+    if (profile.isEmpty())
+        profile = readProfileAttribute(QStringLiteral("/sys/firmware/acpi/platform_profile"));
     const auto conservation = legion::Charging().conservationMode();
     const QDBusReply<QString> support = QDBusConnection::systemBus().call(
         hardwareCall(QStringLiteral("ConservationCapability")), QDBus::Block, 900);
@@ -251,9 +262,8 @@ int main(int argc, char **argv)
     auto *performance = new PerformancePage;
     batteryPage->layout()->setContentsMargins(24, 0, 24, 0);
     performance->layout()->setContentsMargins(24, 0, 24, 0);
-    powerLayout->addWidget(batteryPage);
-    powerLayout->addWidget(performance);
-    powerLayout->addStretch();
+    powerLayout->addWidget(batteryPage, 1);
+    powerLayout->addWidget(performance, 1);
     powerPage->setWidget(powerContent);
     const auto powerIndex = navigation->addPage(powerPage, QObject::tr("Battery & Power"), "power");
     auto *fans = new FanPage(simulated, navigation);
@@ -363,6 +373,7 @@ int main(int argc, char **argv)
     QString simulatedProfile = "balanced";
     bool profilePending = false;
     const auto syncModes = [&] {
+        fans->setCustomAvailable(power.profileChoices.contains("custom"), profilePending);
         for (auto *button : dashboard->modeButtons) {
             const auto id = button->property("profileId").toString();
             button->setChecked(id == power.profile);
@@ -403,6 +414,8 @@ int main(int argc, char **argv)
                 dashboard->showConservationResult(conservationMessage(power.capability));
             updateAction();
         }
+        if (!profilePending)
+            fans->recordReadings(sample.sampledAt, sample.telemetry);
         polling = false;
         const auto &curveCeilings = fans->curveCeilings();
         for (std::size_t fan = 0; fan < curveCeilings.size(); ++fan)
@@ -480,37 +493,46 @@ int main(int argc, char **argv)
         QObject::connect(dashboard->conservationButtons()[i], &QPushButton::clicked, dashboard,
                          [&, i] { changeConservation(i == 0); });
     }
+    const auto changeProfile = [&](const QString &mode) {
+        syncModes();
+        if (profilePending || power.profile == mode || !power.profileChoices.contains(mode))
+            return;
+        if (simulated) {
+            power.profile = simulatedProfile = mode;
+            syncModes();
+            fans->updateContext(mode, power.fanCondition);
+            dashboard->updatePower(mode, conservationText(power.conservation));
+            return;
+        }
+        profilePending = true;
+        syncModes();
+        auto request = hardwareCall("SetPowerProfile");
+        request.setArguments({power.profile, mode});
+        request.setInteractiveAuthorizationAllowed(true);
+        auto *pending = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 95000), dashboard);
+        QObject::connect(pending, &QDBusPendingCallWatcher::finished, dashboard, [&, pending] {
+            const QDBusPendingReply<QString> reply = *pending;
+            const auto result = reply.isError() ? QObject::tr("Power mode could not be confirmed.")
+                : reply.value() == "confirmed" ? QObject::tr("Power mode confirmed.")
+                : QObject::tr("Power mode change: %1").arg(reply.value());
+            dashboard->showConservationResult(result);
+            if (reply.isError() || reply.value() != "confirmed")
+                fans->showProfileResult(result);
+            pending->deleteLater();
+            profilePending = false;
+            ++powerRevision;
+            refreshPower = true;
+            refresh();
+        });
+    };
     for (auto *button : dashboard->modeButtons) {
         QObject::connect(button, &QPushButton::clicked, dashboard, [&, button] {
-            const auto mode = button->property("profileId").toString();
-            syncModes();
-            if (profilePending || power.profile == mode || !power.profileChoices.contains(mode))
-                return;
-            if (simulated) {
-                power.profile = simulatedProfile = mode;
-                syncModes();
-                dashboard->updatePower(mode, conservationText(power.conservation));
-                return;
-            }
-            profilePending = true;
-            syncModes();
-            auto request = hardwareCall("SetPowerProfile");
-            request.setArguments({power.profile, mode});
-            request.setInteractiveAuthorizationAllowed(true);
-            auto *pending = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 95000), dashboard);
-            QObject::connect(pending, &QDBusPendingCallWatcher::finished, dashboard, [&, pending] {
-                const QDBusPendingReply<QString> reply = *pending;
-                dashboard->showConservationResult(reply.isError() ? QObject::tr("Power mode could not be confirmed.")
-                    : reply.value() == "confirmed" ? QObject::tr("Power mode confirmed.")
-                    : QObject::tr("Power mode change: %1").arg(reply.value()));
-                pending->deleteLater();
-                profilePending = false;
-                ++powerRevision;
-                refreshPower = true;
-                refresh();
-            });
+            changeProfile(button->property("profileId").toString());
         });
     }
+    QObject::connect(fans->customModeButton(), &QPushButton::clicked, fans, [&] {
+        changeProfile(QStringLiteral("custom"));
+    });
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
     refresh();

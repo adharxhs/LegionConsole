@@ -30,7 +30,7 @@ QVBoxLayout *addSection(QVBoxLayout &page, const QString &title)
     auto *heading = new QLabel(title);
     heading->setObjectName("panelTitle");
     layout->addWidget(heading);
-    page.addWidget(panel);
+    page.addWidget(panel, 1);
     return layout;
 }
 
@@ -67,7 +67,6 @@ PerformancePage::PerformancePage(QWidget *parent) : QWidget(parent)
     policyDetails_ = details();
     policyDetails_->setAccessibleName(tr("Selected CPU policy readings"));
     cpu->addWidget(policyDetails_);
-    layout->addStretch();
     connect(policies_, &QComboBox::currentIndexChanged, this, &PerformancePage::showPolicy);
 }
 

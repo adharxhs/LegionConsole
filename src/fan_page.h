@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fan_curve.h"
+#include "live_graph.h"
 
 #include <QFutureWatcher>
 #include <QWidget>
@@ -22,6 +23,10 @@ public:
     const std::array<std::optional<int>, 2> &curveCeilings() const;
     void setSettings(QSettings &settings);
     void updateContext(const QString &profile, const QString &fanCondition);
+    void recordReadings(qint64 timestamp, const legion::Snapshot &snapshot);
+    void setCustomAvailable(bool available, bool switching);
+    QPushButton *customModeButton() const { return switchCustom_; }
+    void showProfileResult(const QString &message);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -50,6 +55,13 @@ private:
     QString profile_;
     QString capability_;
     QString fanCondition_;
+    void syncModeView();
+    LiveHistory history_;
+    LiveGraph *speedHistory_;
+    QLabel *modeStatus_;
+    QPushButton *switchCustom_;
+    QWidget *curveCard_;
+    QWidget *pointDetails_;
     QLabel *status_;
     QLabel *feedback_;
     QHBoxLayout *faderLayout_;

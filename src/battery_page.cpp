@@ -69,8 +69,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent)
     };
     addSection(tr("Charging"), 2, 0, 5);
     addSection(tr("Battery health and capacity"), 5, 5, values_.size());
-    layout->addLayout(cards);
-    layout->addStretch();
+    layout->addLayout(cards, 1);
 }
 
 void BatteryPage::updateReadings(const legion::Snapshot &snapshot, const legion::BatteryIndicators &battery)

@@ -464,10 +464,9 @@ QWidget *makeAudioPage(bool simulated)
     auto *page = new QWidget;
     auto *layout = pageLayout(page);
     layout->addWidget(new LevelControl(QObject::tr("Default output"), DesktopControl::Output, simulated,
-                                     QObject::tr("WirePlumber or the default output is unavailable.")));
+                                     QObject::tr("WirePlumber or the default output is unavailable.")), 1);
     layout->addWidget(new LevelControl(QObject::tr("Default microphone"), DesktopControl::Microphone, simulated,
-                                     QObject::tr("WirePlumber or the default microphone is unavailable.")));
-    layout->addStretch();
+                                     QObject::tr("WirePlumber or the default microphone is unavailable.")), 1);
     return page;
 }
 
@@ -484,7 +483,7 @@ QWidget *makeDisplayPage(bool simulated)
                                      QObject::tr("KDE PowerDevil did not report a safe brightness range.")));
     levels->addWidget(new LevelControl(QObject::tr("Keyboard backlight"), DesktopControl::KeyboardBrightness, simulated,
                                      QObject::tr("UPower did not expose adjustable keyboard brightness.")));
-    layout->addWidget(controls);
+    layout->addWidget(controls, 1);
     layout->addWidget(new Displays(simulated), 1);
     return page;
 }

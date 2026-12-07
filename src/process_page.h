@@ -39,6 +39,7 @@ private:
     QPushButton *terminate_;
     QPushButton *force_;
     QLabel *selectionLabel_;
+    QWidget *plots_;
     LiveGraph *cpu_;
     LiveGraph *ram_;
 };

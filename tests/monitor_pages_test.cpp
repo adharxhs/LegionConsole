@@ -200,6 +200,12 @@ private slots:
             navigation->showPage(int(i));
             QCoreApplication::processEvents();
             QVERIFY(pages[i].first->isVisible());
+            if (pages[i].first == cpu) {
+                const auto *coreCell = cpu->findChild<QToolButton *>("coreUsageCell");
+                const auto *overall = cpu->findChild<QWidget *>("utilizationDial");
+                QVERIFY(coreCell && overall);
+                QVERIFY(coreCell->parentWidget()->height() >= overall->parentWidget()->height());
+            }
             capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
         }
         window.showNormal();

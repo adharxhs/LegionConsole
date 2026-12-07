@@ -24,6 +24,7 @@ private slots:
     void loadsFanCurveBeforeOpeningPage()
     {
         FanPage page(true);
+        page.updateContext("custom", {});
         auto *points = page.findChild<QComboBox *>("fanCurvePoint");
         QVERIFY(points);
         QTRY_COMPARE(points->count(), 7);
@@ -96,6 +97,34 @@ private slots:
         QCOMPARE(target->value(), 1700);
         fans->setCurrentIndex(1);
         QCOMPARE(target->value(), 1500);
+    }
+
+    void showsFanHistoryAndRevealsEditorOnlyInCustomMode()
+    {
+        FanPage page(true);
+        page.resize(720, 520);
+        page.updateContext("balanced", {});
+        page.setCustomAvailable(true, false);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *history = page.findChild<QWidget *>("fanSpeedHistory");
+        auto *editor = page.findChild<QWidget *>("fanCurvePlot");
+        auto *button = page.customModeButton();
+        QVERIFY(history && history->isVisible());
+        QVERIFY(button->isVisible() && button->isEnabled());
+        QVERIFY(editor && !editor->isVisible());
+        const auto snapshot = legion::simulate(10, legion::Scenario::Normal);
+        page.recordReadings(QDateTime::currentMSecsSinceEpoch(), snapshot);
+        page.updateContext("custom", {});
+        QTRY_VERIFY(editor->isVisible());
+        QVERIFY(history->isVisible());
+        QVERIFY(!button->isVisible());
+        page.hide();
+        page.show();
+        QVERIFY(editor->isVisible());
+        page.updateContext("performance", {});
+        QVERIFY(!editor->isVisible());
+        QVERIFY(button->isVisible());
     }
 
     void navigatesAndChangesSimulatedControlsDirectly()

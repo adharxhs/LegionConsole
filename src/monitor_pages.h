@@ -37,6 +37,7 @@ private:
     void placeCpus(int columns);
     LiveGraph *total_;
     LiveGraph *detail_;
+    QWidget *detailPanel_;
     QLabel *summary_;
     QLabel *selection_;
     QGridLayout *cores_ = nullptr;
@@ -92,7 +93,13 @@ public:
     explicit StoragePage(const LiveHistory &history);
     void updateReadings(const legion::SystemSample &system);
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    void arrangeDriveGraphs(bool wide);
+    QGridLayout *driveGraphs_ = nullptr;
+    bool wideGraphs_ = false;
     void showDrive();
     QComboBox *drives_;
     QLabel *details_;
@@ -100,6 +107,7 @@ private:
     LiveGraph *operations_;
     LiveGraph *active_;
     LiveGraph *aggregate_;
+    QWidget *aggregatePanel_;
     QTableWidget *volumes_;
     std::vector<legion::DriveSample> devices_;
 };
