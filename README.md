@@ -39,23 +39,6 @@ QT_SCALE_FACTOR=1.25 build/monitor_pages_test -platform xcb
 
 Set `LEGION_MONITOR_TEST_LIVE=1` to include read-only checks against the current machine. The checks exercise the 650 × 480 minimum logical window, maximize and restore, long names, and both hybrid and discrete-only GPU layouts.
 
-### Fan threshold readback on the LOQ 83JC
-
-On BIOS PQCN26WW, run `sudo bash scripts/test-fan-thresholds.sh` from a local terminal with AC power connected and both CPU and GPU below 75°C. The script switches to Custom mode, tests 0°C on the first CPU threshold and 127°C on the last, then verifies restoration of the original settings. It reads back what the controller retained at each step. Fan response under load requires a separate test.
-
-### Passwordless power-mode changes
-
-An administrator can create `/etc/polkit-1/rules.d/49-legion-console-power-profile.rules` with the following rule. Replace `YOUR_LOGIN` with the local account that should have passwordless access.
-
-```js
-polkit.addRule(function (action, subject) {
-    if (action.id === "io.github.adharxhs.LegionConsole.set-power-profile" &&
-        subject.local && subject.active && subject.user === "YOUR_LOGIN") {
-        return polkit.Result.YES;
-    }
-});
-```
-
 ## Fedora RPM
 
 Build the package with `rpm-build` installed.
