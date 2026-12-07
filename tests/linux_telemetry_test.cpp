@@ -247,9 +247,9 @@ private slots:
         QCOMPARE(legion::setSharedFanCurve(61, 65, {shared}, path), "curve-changed");
         QCOMPARE(legion::setSharedFanCurve(60, 60, {shared}, path), "confirmed");
         // Ordinary fixture files do not reproduce firmware mirroring onto the second fan.
-        QCOMPARE(legion::setSharedFanCurve(60, 65, {shared}, path), "partial-application");
+        QCOMPARE(legion::setSharedFanCurve(60, 45, {shared}, path), "partial-application");
         const auto afterShared = legion::readFanCurve(path);
-        QCOMPARE(afterShared[0].upper[0], std::optional(65));
+        QCOMPARE(afterShared[0].upper[0], std::optional(45));
         QCOMPARE(afterShared[0].upper[1], std::optional(60));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");

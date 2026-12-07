@@ -55,6 +55,7 @@ private:
     QHBoxLayout *faderLayout_;
     std::vector<QSlider *> faders_;
     std::vector<QLabel *> targets_;
+    QLabel *firstStepLabel_ = nullptr;
     FanPreview *preview_;
     QComboBox *points_;
     QComboBox *fans_;

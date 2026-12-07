@@ -308,6 +308,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     form->addRow(tr("Selected step"), points_);
     firstTemperature_ = new QSpinBox;
     firstTemperature_->setSuffix(tr(" °C"));
+    firstTemperature_->setAccessibleName(tr("First shared ramp temperature"));
     firstTemperature_->setKeyboardTracking(false);
     form->addRow(tr("First shared ramp"), firstTemperature_);
     form->setRowVisible(firstTemperature_, !simulated_);
@@ -459,15 +460,17 @@ void FanPage::showCurve(Reading reading)
                                                              curve_[1].upper[1].value_or(0));
         firstTemperature_->setEnabled(!simulated_ && capability_ == "available" && minimum <= maximum);
         firstTemperature_->setRange(std::min(current, minimum), std::max(current, maximum));
+        constexpr int startTemperature = 45;
         const bool propose = firstTemperature_->isEnabled() && settings_ &&
-            !settings_->contains("fans/customTemperature") && current > 65 && minimum <= 65 && maximum >= 65;
-        firstTemperature_->setValue(propose ? 65 : current);
+            !settings_->contains("fans/customTemperature") && current > startTemperature &&
+            minimum <= startTemperature && maximum >= startTemperature;
+        firstTemperature_->setValue(propose ? startTemperature : current);
     }
     ceilings_ = legion::fanCurveCeilings(curve_);
     const int top = ceilings_[0] && ceilings_[1] ? std::max(*ceilings_[0], *ceilings_[1])
                                                  : ceilings_[0].value_or(0);
     const auto scale = top > 0 ? tr("RPM") : tr("PWM duty (%)");
-    const auto source = simulated_ ? tr("Simulated curve") : tr("Active hardware curve");
+    const auto source = simulated_ ? tr("Simulated curve") : tr("Hardware curve");
     const auto hint = capability_ == "available"
         ? (simulated_ ? tr("Drag the curve or adjust a slider. Save when both fans are ready.")
                       : tr("One shared curve controls both fans. Save to apply it and use it on future Custom-mode entries."))
@@ -501,6 +504,7 @@ void FanPage::rebuildFaders()
     }
     faders_.clear();
     targets_.clear();
+    firstStepLabel_ = nullptr;
     for (int i = 0; i < int(curve_.size()); ++i) {
         auto *column = new QWidget;
         auto *layout = new QVBoxLayout(column);
@@ -514,6 +518,8 @@ void FanPage::rebuildFaders()
         layout->addWidget(slider, 1, Qt::AlignHCenter);
         auto *temperature = new QLabel(tr("%1 °C").arg(*curve_[i].upper[0]));
         temperature->setAlignment(Qt::AlignCenter);
+        if (i == 0)
+            firstStepLabel_ = temperature;
         layout->addWidget(temperature);
         faderLayout_->addWidget(column, 1);
         faders_.push_back(slider);
@@ -594,7 +600,20 @@ void FanPage::updateDraft()
     if (target_->isEnabled() && valid)
         draftCurve_[point].rpm[fan] = rpm;
     syncFaders();
-    bool changed = !simulated_ && curve_.front().upper[0] != firstTemperature_->value();
+    if (!simulated_ && firstTemperature_->isEnabled()) {
+        const int first = firstTemperature_->value();
+        draftCurve_.front().upper[0] = first;
+        if (firstStepLabel_)
+            firstStepLabel_->setText(tr("%1 °C").arg(first));
+        points_->setItemText(0, tr("Step 1 · %1 °C").arg(first));
+    }
+    const bool temperatureChanged = curve_.front().upper[0] != draftCurve_.front().upper[0];
+    if (temperatureChanged && capability_ == "available")
+        firstTemperature_->setToolTip(tr("The active hardware threshold is %1 °C until you save.")
+                                      .arg(*curve_.front().upper[0]));
+    else
+        firstTemperature_->setToolTip({});
+    bool changed = temperatureChanged;
     for (std::size_t i = 0; i < curve_.size(); ++i)
         changed |= curve_[i].rpm != draftCurve_[i].rpm;
     const bool unsaved = !simulated_ && settings_ && !settings_->contains("fans/customTemperature");
