@@ -38,8 +38,8 @@ check_conditions() {
         fail "Turn off fan overrides before testing."
     for sensor in temp1_input temp2_input; do
         temperature=$(read_value "$hwmon/$sensor")
-        [[ $temperature =~ ^[0-9]+$ ]] && (( temperature < 65000 )) ||
-            fail "Both CPU and GPU readings must be below 65°C for this temporary test."
+        [[ $temperature =~ ^[0-9]+$ ]] && (( temperature < 75000 )) ||
+            fail "Both CPU and GPU readings must be below 75°C for this temporary test."
     done
 }
 

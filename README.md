@@ -41,7 +41,7 @@ Set `LEGION_MONITOR_TEST_LIVE=1` to include read-only checks against the current
 
 ### Fan threshold readback on the LOQ 83JC
 
-On BIOS PQCN26WW, run `sudo bash scripts/test-fan-thresholds.sh` from a local terminal with AC power connected and the laptop cool. The script switches to Custom mode, tests 0°C on the first CPU threshold and 127°C on the last, then verifies restoration of the original settings. It reads back what the controller retained at each step. Fan response under load requires a separate test.
+On BIOS PQCN26WW, run `sudo bash scripts/test-fan-thresholds.sh` from a local terminal with AC power connected and both CPU and GPU below 75°C. The script switches to Custom mode, tests 0°C on the first CPU threshold and 127°C on the last, then verifies restoration of the original settings. It reads back what the controller retained at each step. Fan response under load requires a separate test.
 
 ### Passwordless power-mode changes
 
