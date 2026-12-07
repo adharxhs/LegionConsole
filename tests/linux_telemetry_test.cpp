@@ -240,6 +240,17 @@ private slots:
         const auto edited = legion::readFanCurve(path);
         QCOMPARE(edited[1].rpm[0], std::optional(3200));
         QCOMPARE(edited[1].rpm[1], std::optional(4100));
+        set(hwmon + "pwm1_auto_point1_temp_hyst", "10\n");
+        set(hwmon + "pwm2_auto_point1_temp_hyst", "10\n");
+        const legion::FanTarget shared{1, 0, *edited[1].pwm[0], 70, 3200};
+        QCOMPARE(legion::setSharedFanCurve(60, 44, {shared}, path), "invalid-target");
+        QCOMPARE(legion::setSharedFanCurve(61, 65, {shared}, path), "curve-changed");
+        QCOMPARE(legion::setSharedFanCurve(60, 60, {shared}, path), "confirmed");
+        // Ordinary fixture files do not reproduce firmware mirroring onto the second fan.
+        QCOMPARE(legion::setSharedFanCurve(60, 65, {shared}, path), "partial-application");
+        const auto afterShared = legion::readFanCurve(path);
+        QCOMPARE(afterShared[0].upper[0], std::optional(65));
+        QCOMPARE(afterShared[0].upper[1], std::optional(60));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");

@@ -257,6 +257,8 @@ int main(int argc, char **argv)
     powerPage->setWidget(powerContent);
     const auto powerIndex = navigation->addPage(powerPage, QObject::tr("Battery & Power"), "power");
     auto *fans = new FanPage(simulated, navigation);
+    if (!simulated)
+        fans->setSettings(settings);
     const auto fansIndex = navigation->addPage(fans, QObject::tr("Fans"), "fans");
     QObject::connect(dashboard->powerShortcut(), &QPushButton::clicked, navigation,
                      [navigation, powerIndex] { navigation->showPage(powerIndex); });

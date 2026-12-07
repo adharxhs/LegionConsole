@@ -123,6 +123,22 @@ public slots:
         });
     }
 
+    Q_SCRIPTABLE QString SetSharedFanCurve(int expectedTemperature, int temperature,
+                                            const QList<int> &fields)
+    {
+        constexpr int width = 3;
+        if (fields.isEmpty() || fields.size() > 8 * width || fields.size() % width ||
+            expectedTemperature < 0 || expectedTemperature > 127 || temperature < 0 || temperature > 127)
+            return QStringLiteral("invalid-target");
+        std::vector<legion::FanTarget> targets;
+        for (qsizetype i = 0; i < fields.size(); i += width)
+            targets.push_back({int(i / width + 1), 0, fields[i], fields[i + 1], fields[i + 2]});
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"),
+                         [expectedTemperature, temperature, targets] {
+            return QString::fromLatin1(legion::setSharedFanCurve(expectedTemperature, temperature, targets));
+        });
+    }
+
     Q_SCRIPTABLE QString SetFanTarget(int point, int fan, int currentPwm, int temperature, int rpm)
     {
         if (point < 1 || point > 8 || fan < 0 || fan > 1 || currentPwm < 0 || currentPwm > 255

@@ -5,6 +5,8 @@
 #include <functional>
 #include <fstream>
 #include <string>
+#include <chrono>
+#include <thread>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -276,6 +278,92 @@ std::string_view setFanTargets(const std::vector<FanTarget> &targets, const Path
     return "confirmed";
 }
 
+std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
+                                   const std::vector<FanTarget> &targets, const Path &root)
+{
+    const auto capability = fanCurveCapability(root);
+    if (capability != "available")
+        return capability;
+    const auto device = verifiedFanDevice(root);
+    const auto before = readCurveAt(device, root);
+    if (before.size() < 3 || targets.size() != before.size() - 2)
+        return "curve-changed";
+    if (before.front().upper[0] != expectedTemperature)
+        return "curve-changed";
+
+    const bool changeTemperature = expectedTemperature != temperature;
+    if (changeTemperature) {
+        for (int sensor = 0; sensor < 2; ++sensor) {
+            if (!before.front().lower[sensor] || !before[1].upper[sensor] ||
+                temperature < 45 || temperature < *before.front().lower[sensor] ||
+                temperature > *before[1].upper[sensor])
+                return "invalid-target";
+        }
+    }
+
+    auto expected = before;
+    std::vector<FanTarget> edits;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const auto &target = targets[i];
+        const auto point = i + 1;
+        if (target.point != int(point) || target.fan != 0 ||
+            before[point].pwm[0] != target.expectedPwm ||
+            before[point].upper[0] != target.expectedTemperature)
+            return "curve-changed";
+        if (target.rpm < 0 || target.rpm > verifiedRpmScale || target.rpm % 100 != 0)
+            return "invalid-target";
+        expected[point].pwm[0] = target.rpm * 255 / verifiedRpmScale;
+        if (expected[point].pwm[0] != before[point].pwm[0])
+            edits.push_back(target);
+    }
+    if (!edits.empty()) {
+        const auto result = setFanTargets(edits, root);
+        if (result != "confirmed")
+            return result;
+    }
+    if (changeTemperature) {
+        if (fanCurveCapability(root) != "available" || verifiedFanDevice(root) != device)
+            return edits.empty() ? "curve-changed" : "partial-application";
+        // PQCN applies this CPU threshold to both sensors when committing the table.
+        const auto attribute = device / (pointPrefix(0, 0) + "_temp");
+        if (readBounded(attribute, 0, 127) != expectedTemperature)
+            return edits.empty() ? "curve-changed" : "partial-application";
+        const auto value = std::to_string(temperature) + '\n';
+        const int descriptor = open(attribute.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_TRUNC);
+        if (descriptor < 0)
+            return edits.empty() ? "write-rejected" : "partial-application";
+        const auto written = write(descriptor, value.data(), value.size());
+        close(descriptor);
+        if (written != static_cast<ssize_t>(value.size()))
+            return "unknown-outcome";
+        expected.front().upper[0] = temperature;
+        expected.front().upper[1] = temperature;
+    }
+    if (edits.empty() && !changeTemperature)
+        return "confirmed";
+
+    const auto matches = [&] {
+        const auto actual = readCurveAt(device, root);
+        if (actual.size() != expected.size())
+            return false;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (actual[i].upper != expected[i].upper || actual[i].lower != expected[i].lower ||
+                actual[i].pwm[0] != expected[i].pwm[0] ||
+                actual[i].pwm[1] != expected[i].pwm[0])
+                return false;
+        }
+        return true;
+    };
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (matches())
+            return "confirmed";
+        if (root != "/")
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    return "partial-application";
+}
+
 std::string_view setFanTarget(const FanTarget &target, const Path &root)
 {
     const auto capability = fanCurveCapability(root);
@@ -308,9 +396,15 @@ std::string_view setFanTarget(const FanTarget &target, const Path &root)
     const auto written = write(descriptor, value.data(), value.size());
     close(descriptor);
 
-    const auto actual = readBounded(attribute, 0, 255);
-    if (written == static_cast<ssize_t>(value.size()) && actual == pwm)
-        return "confirmed";
+    auto actual = readBounded(attribute, 0, 255);
+    if (written == static_cast<ssize_t>(value.size())) {
+        for (int attempt = 0; root == "/" && actual != pwm && attempt < 6; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            actual = readBounded(attribute, 0, 255);
+        }
+        if (actual == pwm)
+            return "confirmed";
+    }
     return actual == target.expectedPwm ? "write-rejected" : "unknown-outcome";
 }
 

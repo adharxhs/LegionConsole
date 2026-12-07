@@ -12,6 +12,7 @@ class QSpinBox;
 class FanPreview;
 class QHBoxLayout;
 class QSlider;
+class QSettings;
 
 class FanPage final : public QWidget {
 public:
@@ -19,6 +20,7 @@ public:
     ~FanPage() override;
 
     const std::array<std::optional<int>, 2> &curveCeilings() const;
+    void setSettings(QSettings &settings);
     void updateContext(const QString &profile, const QString &fanCondition);
 
 protected:
@@ -37,8 +39,12 @@ private:
     void rebuildFaders();
     void syncFaders();
     void confirmTarget();
+    void applySharedCurve(int temperature, const QList<int> &speeds, bool save);
+    void reapplySavedCurve();
 
     bool simulated_;
+    bool reapplyPending_ = false;
+    QSettings *settings_ = nullptr;
     bool reload_ = false;
     bool writing_ = false;
     QString profile_;
@@ -53,6 +59,7 @@ private:
     QComboBox *points_;
     QComboBox *fans_;
     QSpinBox *target_;
+    QSpinBox *firstTemperature_;
     QPushButton *review_;
     QPushButton *discard_;
     std::array<QLabel *, 5> details_;

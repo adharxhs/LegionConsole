@@ -8,6 +8,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QFormLayout>
+#include <QSettings>
+#include <QThread>
 #include <QFrame>
 #include <QLabel>
 #include <QMessageBox>
@@ -286,6 +288,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     fans_->setAccessibleName(tr("Fan to edit"));
     fans_->addItems({tr("Fan 1"), tr("Fan 2")});
     pointLayout->addWidget(fans_, 0, Qt::AlignLeft);
+    fans_->setVisible(simulated_);
     auto *bank = new QScrollArea;
     bank->setWidgetResizable(true);
     bank->setFrameShape(QFrame::NoFrame);
@@ -303,6 +306,12 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     points_->setObjectName("fanCurvePoint");
     points_->setAccessibleName(tr("Temperature step"));
     form->addRow(tr("Selected step"), points_);
+    firstTemperature_ = new QSpinBox;
+    firstTemperature_->setSuffix(tr(" °C"));
+    firstTemperature_->setKeyboardTracking(false);
+    form->addRow(tr("First shared ramp"), firstTemperature_);
+    form->setRowVisible(firstTemperature_, !simulated_);
+    connect(firstTemperature_, &QSpinBox::valueChanged, this, &FanPage::updateDraft);
     auto *thresholds = new QWidget;
     auto *thresholdLayout = new QFormLayout(thresholds);
     const std::array labels{tr("Fan 1 target"), tr("Fan 2 target"), tr("CPU thresholds"),
@@ -330,6 +339,8 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     pointLayout->addLayout(actions);
     connect(discard_, &QPushButton::clicked, this, [this] {
         draftCurve_ = curve_;
+        if (!curve_.empty() && curve_.front().upper[0])
+            firstTemperature_->setValue(*curve_.front().upper[0]);
         showPoint();
     });
     auto *more = new QPushButton(tr("Step details"));
@@ -350,7 +361,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     connect(review_, &QPushButton::clicked, this, &FanPage::confirmTarget);
     preview_->selectPoint = [this](int point, int fan) {
         points_->setCurrentIndex(point);
-        fans_->setCurrentIndex(fan);
+        fans_->setCurrentIndex(simulated_ ? fan : 0);
         return target_->isEnabled();
     };
     preview_->setTarget = [this](int rpm) { target_->setValue(rpm); };
@@ -382,10 +393,17 @@ void FanPage::showEvent(QShowEvent *event)
         loadCurve();
 }
 
+void FanPage::setSettings(QSettings &settings)
+{
+    settings_ = &settings;
+}
+
 void FanPage::updateContext(const QString &profile, const QString &fanCondition)
 {
     if (simulated_ || (profile_ == profile && fanCondition_ == fanCondition))
         return;
+    if (profile_ != profile)
+        reapplyPending_ = profile == "custom";
     profile_ = profile;
     fanCondition_ = fanCondition;
     ceilings_ = {};
@@ -401,8 +419,11 @@ void FanPage::loadCurve()
     status_->setText(tr("Reading fan curve…"));
     showPoint();
     const bool simulated = simulated_;
-    watcher_.setFuture(QtConcurrent::run([simulated] {
+    const bool enteringCustom = reapplyPending_;
+    watcher_.setFuture(QtConcurrent::run([simulated, enteringCustom] {
         if (!simulated) {
+            if (enteringCustom)
+                QThread::msleep(1800); // The controller loads its default table after switching profiles.
             auto points = legion::readFanCurve();
             auto capability = QString::fromLatin1(legion::fanCurveCapability());
             if (capability == "available") {
@@ -429,13 +450,27 @@ void FanPage::showCurve(Reading reading)
     curve_ = std::move(reading.points);
     draftCurve_ = curve_;
     capability_ = reading.capability;
+    {
+        const QSignalBlocker block(firstTemperature_);
+        const int current = curve_.empty() ? 0 : curve_.front().upper[0].value_or(0);
+        const int minimum = curve_.empty() ? 45 : std::max({45, curve_.front().lower[0].value_or(127),
+                                                                curve_.front().lower[1].value_or(127)});
+        const int maximum = curve_.size() < 2 ? 0 : std::min(curve_[1].upper[0].value_or(0),
+                                                             curve_[1].upper[1].value_or(0));
+        firstTemperature_->setEnabled(!simulated_ && capability_ == "available" && minimum <= maximum);
+        firstTemperature_->setRange(std::min(current, minimum), std::max(current, maximum));
+        const bool propose = firstTemperature_->isEnabled() && settings_ &&
+            !settings_->contains("fans/customTemperature") && current > 65 && minimum <= 65 && maximum >= 65;
+        firstTemperature_->setValue(propose ? 65 : current);
+    }
     ceilings_ = legion::fanCurveCeilings(curve_);
     const int top = ceilings_[0] && ceilings_[1] ? std::max(*ceilings_[0], *ceilings_[1])
                                                  : ceilings_[0].value_or(0);
     const auto scale = top > 0 ? tr("RPM") : tr("PWM duty (%)");
     const auto source = simulated_ ? tr("Simulated curve") : tr("Active hardware curve");
     const auto hint = capability_ == "available"
-        ? tr("Drag the curve or adjust a temperature slider. Save when both fans are ready. Endpoints are fixed.")
+        ? (simulated_ ? tr("Drag the curve or adjust a slider. Save when both fans are ready.")
+                      : tr("One shared curve controls both fans. Save to apply it and use it on future Custom-mode entries."))
         : fanMessage(capability_);
     QString status = curve_.empty() ? tr("The driver did not report an active fan curve.")
         : tr("%1 · %2 by CPU temperature step · Fan 1 solid · Fan 2 dashed").arg(source, scale);
@@ -454,6 +489,7 @@ void FanPage::showCurve(Reading reading)
         points_->setCurrentIndex(std::clamp(prior, 0, int(curve_.size()) - 1));
     rebuildFaders();
     showPoint();
+    reapplySavedCurve();
 }
 
 void FanPage::rebuildFaders()
@@ -558,10 +594,11 @@ void FanPage::updateDraft()
     if (target_->isEnabled() && valid)
         draftCurve_[point].rpm[fan] = rpm;
     syncFaders();
-    bool changed = false;
+    bool changed = !simulated_ && curve_.front().upper[0] != firstTemperature_->value();
     for (std::size_t i = 0; i < curve_.size(); ++i)
         changed |= curve_[i].rpm != draftCurve_[i].rpm;
-    review_->setEnabled(changed && valid && capability_ == "available" && !writing_);
+    const bool unsaved = !simulated_ && settings_ && !settings_->contains("fans/customTemperature");
+    review_->setEnabled((changed || unsaved) && valid && capability_ == "available" && !writing_);
     discard_->setEnabled(changed && !writing_);
     preview_->previewCurve(draftCurve_);
     preview_->setSelection(point, fan, std::nullopt);
@@ -571,6 +608,17 @@ void FanPage::confirmTarget()
 {
     if (!review_->isEnabled())
         return;
+    if (!simulated_) {
+        QList<int> speeds;
+        for (std::size_t i = 1; i + 1 < draftCurve_.size(); ++i)
+            speeds << draftCurve_[i].rpm[0].value_or(-1);
+        if (QMessageBox::question(this, tr("Save shared fan curve"),
+                tr("Apply this curve to both fans and reapply it whenever Custom mode becomes active?"),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes
+                && review_->isEnabled())
+            applySharedCurve(firstTemperature_->value(), speeds, true);
+        return;
+    }
     QList<int> fields;
     QStringList changes;
     for (int i = 0; i < int(curve_.size()); ++i) {
@@ -588,27 +636,63 @@ void FanPage::confirmTarget()
         changes.join('\n'), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes
         || !review_->isEnabled())
         return;
-    if (simulated_) {
-        auto updated = draftCurve_;
-        for (qsizetype i = 0; i < fields.size(); i += 5)
-            updated[fields[i]].pwm[fields[i+1]] = fields[i+4] * 255 / 10000;
-        showCurve({std::move(updated), capability_});
-        feedback_->setText(tr("Simulated curve saved."));
+    auto updated = draftCurve_;
+    for (qsizetype i = 0; i < fields.size(); i += 5)
+        updated[fields[i]].pwm[fields[i+1]] = fields[i+4] * 255 / 10000;
+    showCurve({std::move(updated), capability_});
+    feedback_->setText(tr("Simulated curve saved."));
+}
+
+void FanPage::reapplySavedCurve()
+{
+    if (simulated_ || !reapplyPending_ || !settings_ || capability_ != "available" || writing_)
+        return;
+    reapplyPending_ = false;
+    if (!settings_->contains("fans/customTemperature"))
+        return;
+    QList<int> speeds;
+    for (const auto &value : settings_->value("fans/customSpeeds").toList())
+        speeds << value.toInt();
+    applySharedCurve(settings_->value("fans/customTemperature").toInt(), speeds, false);
+}
+
+void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool save)
+{
+    if (curve_.size() < 3 || !curve_.front().upper[0] || speeds.size() != qsizetype(curve_.size() - 2)) {
+        feedback_->setText(tr("The saved curve does not match the current hardware table."));
         return;
     }
+    QList<int> fields;
+    QVariantList savedSpeeds;
+    for (qsizetype i = 0; i < speeds.size(); ++i) {
+        const auto &point = curve_[i+1];
+        if (!point.pwm[0] || !point.upper[0])
+            return;
+        fields << *point.pwm[0] << *point.upper[0] << speeds[i];
+        savedSpeeds << speeds[i];
+    }
     writing_ = true;
+    firstTemperature_->setEnabled(false);
     showPoint();
-    feedback_->setText(tr("Waiting for authorization and driver readback…"));
-    auto message = fanCall(QStringLiteral("SetFanCurve"));
-    message.setArguments({QVariant::fromValue(fields)});
-    message.setInteractiveAuthorizationAllowed(true);
-    auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 95000), this);
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {
+    feedback_->setText(save ? tr("Applying shared curve…") : tr("Reapplying saved Custom curve…"));
+    auto message = fanCall(QStringLiteral("SetSharedFanCurve"));
+    message.setArguments({*curve_.front().upper[0], temperature, QVariant::fromValue(fields)});
+    auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 30000), this);
+    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, save, temperature, savedSpeeds] {
         const QDBusPendingReply<QString> reply = *call;
         call->deleteLater();
         writing_ = false;
         reload_ = false;
-        feedback_->setText(fanMessage(reply.isError() ? QStringLiteral("unknown-outcome") : reply.value()));
+        const auto result = reply.isError() ? QStringLiteral("unknown-outcome") : reply.value();
+        if (result == "confirmed" && save && settings_) {
+            settings_->setValue("fans/customTemperature", temperature);
+            settings_->setValue("fans/customSpeeds", savedSpeeds);
+            settings_->sync();
+            feedback_->setText(settings_->status() == QSettings::NoError
+                ? tr("Shared curve applied and saved.") : tr("Shared curve applied. Saving to disk failed."));
+        } else {
+            feedback_->setText(result == "confirmed" ? tr("Saved Custom curve verified.") : fanMessage(result));
+        }
         loadCurve();
     });
 }
