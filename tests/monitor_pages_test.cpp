@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QProgressBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollBar>
@@ -171,6 +172,15 @@ private slots:
         QCOMPARE(overviewValues.size(), 2 + qsizetype(indicators.gpus.size()));
         QCOMPARE(overview->findChildren<QWidget *>("utilizationDial").size(), overviewValues.size());
         QCOMPARE(cpu->findChildren<QWidget *>("utilizationDial").size(), 1);
+        QCOMPARE(memory->findChildren<QWidget *>("utilizationDial").size(), 2);
+        const auto ramBar = [](const QWidget &page) {
+            const auto bars = page.findChildren<QProgressBar *>();
+            return std::ranges::any_of(bars, [](const auto *bar) {
+                return bar->accessibleName() == "RAM used / total" && bar->value() > 0;
+            });
+        };
+        QVERIFY(ramBar(*overview));
+        QVERIFY(ramBar(*memory));
         QCOMPARE(cpu->findChildren<QToolButton *>("coreUsageCell").size(), qsizetype(indicators.cores.size()));
         for (const auto *label : overviewValues) {
             QVERIFY(!label->text().isEmpty());
@@ -203,8 +213,10 @@ private slots:
             if (pages[i].first == cpu) {
                 const auto *coreCell = cpu->findChild<QToolButton *>("coreUsageCell");
                 const auto *overall = cpu->findChild<QWidget *>("utilizationDial");
-                QVERIFY(coreCell && overall);
-                QVERIFY(coreCell->parentWidget()->height() >= overall->parentWidget()->height());
+                const auto *historyPlot = cpu->findChild<QWidget *>("livePlot");
+                QVERIFY(coreCell && overall && historyPlot);
+                QVERIFY(coreCell->parentWidget()->height() >= historyPlot->parentWidget()->height());
+                QVERIFY(overall->mapTo(cpu, QPoint{}).y() < coreCell->mapTo(cpu, QPoint{}).y());
             }
             capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
         }

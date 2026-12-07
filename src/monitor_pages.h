@@ -10,6 +10,7 @@ class QLabel;
 class QTableWidget;
 class QToolButton;
 class QVBoxLayout;
+class ReadingBar;
 
 QString monitorKey(const char *category, const std::string &device, const char *metric);
 QString processKey(legion::ProcessId id);
@@ -51,9 +52,16 @@ public:
     explicit MemoryPage(const LiveHistory &history);
     void updateReadings(const legion::Indicators &indicators, const legion::SystemSample &system);
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    QGridLayout *historyLayout_ = nullptr;
+    bool wideHistory_ = false;
     LiveGraph *ram_;
     LiveGraph *swap_;
+    ReadingBar *ramCapacity_;
+    ReadingBar *swapCapacity_;
     std::array<QLabel *, 7> values_;
 };
 

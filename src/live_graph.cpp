@@ -288,7 +288,9 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     heading->addWidget(range_);
     layout->addLayout(heading);
     if (compact) {
-        auto *meter = new QHBoxLayout;
+        meter_ = new QWidget;
+        auto *meter = new QHBoxLayout(meter_);
+        meter->setContentsMargins(0, 0, 0, 0);
         meter->setSpacing(10);
         dial_ = new MeterDial;
         dial_->setObjectName("utilizationDial");
@@ -298,7 +300,8 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
         headline_->setWordWrap(false);
         headline_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         meter->addWidget(headline_, 1);
-        layout->addLayout(meter);
+        layout->addWidget(meter_);
+        meter_->installEventFilter(this);
     }
     plot_ = new LivePlot(*this, minimumCeiling, compact);
     plot_->setAccessibleName(title);
@@ -351,19 +354,20 @@ void LiveGraph::refresh()
     }
 }
 
-void LiveGraph::resizeEvent(QResizeEvent *event)
+bool LiveGraph::eventFilter(QObject *watched, QEvent *event)
 {
-    QWidget::resizeEvent(event);
-    if (!headline_)
-        return;
-    const bool compactMeter = event->size().width() < 205;
-    const int diameter = std::clamp(event->size().width() / 6, 48, 124);
+    if (watched != meter_ || event->type() != QEvent::Resize)
+        return QWidget::eventFilter(watched, event);
+    const int width = static_cast<QResizeEvent *>(event)->size().width();
+    const bool compactMeter = width < 205;
+    const int diameter = std::clamp(width / 6, 48, 124);
     const QSize dialSize(diameter, qRound(diameter * .82));
     if (dial_->size() != dialSize)
         dial_->setFixedSize(dialSize);
     const auto fontStyle = compactMeter ? QStringLiteral("font-size: 20pt;") : QString();
     if (headline_->styleSheet() != fontStyle)
         headline_->setStyleSheet(fontStyle);
+    return false;
 }
 
 void LiveGraph::showEvent(QShowEvent *event)

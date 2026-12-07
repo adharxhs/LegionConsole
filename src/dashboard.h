@@ -52,6 +52,7 @@ private:
     Gauge *cpu_;
     Gauge *ram_;
     ReadingBar *cpuClock_;
+    ReadingBar *ramCapacity_;
     ReadingBar *swap_;
     std::array<Gauge *, 3> fans_;
     QGridLayout *graphicsDevices_;

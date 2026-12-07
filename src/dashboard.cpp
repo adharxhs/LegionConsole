@@ -1,6 +1,7 @@
 #include "dashboard.h"
 #include "live_graph.h"
 #include "meter_dial.h"
+#include "reading_bar.h"
 #include "ui_format.h"
 
 #include <QFrame>
@@ -16,6 +17,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -169,46 +171,6 @@ private:
     MeterDial *dial_;
 };
 
-class ReadingBar final : public QWidget {
-public:
-    explicit ReadingBar(const QString &name, const QString &unit, bool stackedLabels = false)
-        : unit_(unit)
-    {
-        auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(4);
-        value_ = reading(name);
-        if (stackedLabels) {
-            layout->addWidget(label(name, "secondary"));
-            value_->setWordWrap(true);
-            layout->addWidget(value_);
-        } else {
-            addRow(*layout, name, value_);
-        }
-        bar_ = new QProgressBar;
-        bar_->setAccessibleName(name);
-        bar_->setRange(0, 1000);
-        bar_->setTextVisible(false);
-        bar_->setFixedHeight(6);
-        layout->addWidget(bar_);
-    }
-
-    void setValue(std::optional<legion::Capacity> value, const QString &empty = tr("Unavailable"))
-    {
-        if (!value || value->total <= 0) {
-            value_->setText(empty);
-            bar_->setValue(0);
-            return;
-        }
-        value_->setText(displayCapacity(value, unit_));
-        bar_->setValue(qRound(1000 * std::clamp(value->used / value->total, 0.0, 1.0)));
-    }
-
-private:
-    QString unit_;
-    QLabel *value_;
-    QProgressBar *bar_;
-};
 
 namespace {
 
@@ -279,6 +241,8 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     auto *ramCard = panel();
     ram_ = new Gauge(tr("RAM usage"), false, true);
     ramCard->addWidget(ram_);
+    ramCapacity_ = new ReadingBar(tr("RAM used / total"), tr("GiB"), true);
+    ramCard->addWidget(ramCapacity_);
     swap_ = new ReadingBar(tr("Swap"), tr("GiB"), true);
     ramCard->addWidget(swap_);
     ramCard->setAlignment(Qt::AlignTop);
@@ -380,7 +344,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
         ram = indicators.ramGiB->used / indicators.ramGiB->total;
     ram_->setValue(ram ? formatNumber(*ram * 100) + "%" : tr("Unavailable"), ram);
     cpuClock_->setValue(indicators.cpuClockMHz);
-    ram_->setToolTip(tr("RAM  %1").arg(displayCapacity(indicators.ramGiB, tr("GiB"))));
+    ramCapacity_->setValue(indicators.ramGiB);
     swap_->setValue(indicators.swapGiB, indicators.swapGiB && indicators.swapGiB->total == 0
                                             ? tr("Disabled") : tr("Unavailable"));
     setTemperature(*cpuTemperature_, snapshot[legion::CpuTemperature]);
@@ -499,12 +463,13 @@ void Dashboard::arrangePanels(int columns)
         panelsLayout_->setColumnStretch(column, column < columns ? (column == 0 ? 2 : 1) : 0);
     const auto widget = [&](OverviewPanel panel) { return panels_[static_cast<std::size_t>(panel)]; };
     panelsLayout_->setRowStretch(0, 2);
-    panelsLayout_->setRowStretch(2, columns == 2 ? 1 : 0);
-    panelsLayout_->setRowStretch(3, columns == 2 ? 0 : 1);
+    panelsLayout_->setRowStretch(1, 0);
+    panelsLayout_->setRowStretch(2, 0);
+    panelsLayout_->setRowStretch(3, 0);
     panelsLayout_->addWidget(widget(OverviewPanel::Processor), 0, 0);
     panelsLayout_->addWidget(widget(OverviewPanel::Graphics), columns == 2 ? 0 : 1, columns - 1);
-    panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 1 : 2, 0, 1, columns);
-    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), columns == 2 ? 2 : 3, 0, 1, columns);
+    panelsLayout_->addWidget(widget(OverviewPanel::Thermals), columns == 2 ? 1 : 2, 0, 1, columns);
+    panelsLayout_->addWidget(widget(OverviewPanel::Power), columns == 2 ? 2 : 3, 0, 1, columns);
 }
 
 void Dashboard::updatePower(const QString &profile, const QString &conservation)
@@ -528,17 +493,22 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
 {
     const QColor accent(choice == "glacier" ? "#79c8ff" : choice == "lilac" ? "#c4a0ff"
                         : choice == "coral" ? "#ff967f" : "#c4f744");
+    const auto tint = [&accent](const QColor &surface, double strength) {
+        return QColor::fromRgbF(surface.redF()   * (1 - strength) + accent.redF()   * strength,
+                                surface.greenF() * (1 - strength) + accent.greenF() * strength,
+                                surface.blueF()  * (1 - strength) + accent.blueF()  * strength);
+    };
     auto palette = QApplication::palette();
     palette.setColor(QPalette::Window, QColor("#0b0c0d"));
     palette.setColor(QPalette::WindowText, QColor("#f3f5f3"));
     palette.setColor(QPalette::Base, QColor("#141517"));
-    palette.setColor(QPalette::AlternateBase, QColor("#1c1e20"));
+    palette.setColor(QPalette::AlternateBase, tint(QColor("#1c1e20"), .035));
     palette.setColor(QPalette::Text, palette.color(QPalette::WindowText));
     palette.setColor(QPalette::Button, QColor("#282b2c"));
     palette.setColor(QPalette::ButtonText, palette.color(QPalette::WindowText));
     palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, QColor("#081223"));
-    palette.setColor(QPalette::Link, QColor("#2dd4bf"));
+    palette.setColor(QPalette::Link, QColor::fromHsvF(std::fmod(accent.hsvHueF() + .33, 1.0), .35, .91));
     palette.setColor(QPalette::Mid, QColor("#333638"));
     palette.setColor(QPalette::Shadow, QColor("#65758b"));
     palette.setColor(QPalette::PlaceholderText, QColor("#a7adae"));
@@ -568,7 +538,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         }
         QListWidget#consoleNavigation::item:hover:!selected { background: @button; color: @text; }
         QListWidget#consoleNavigation::item:selected {
-            color: @text; background: @alternate; border-left: 4px solid @accent;
+            color: @text; background: @accentSurface; border-left: 4px solid @accent;
         }
         QListWidget#consoleNavigation::item:focus { border: 1px solid @text; }
 
@@ -582,7 +552,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         QLabel#monitorHeadline { font-size: 27pt; font-weight: 700; }
         QLabel#graphLegend { color: @muted; }
         QTreeWidget, QTableWidget { background: @base; alternate-background-color: @alternate; }
-        QHeaderView::section { background: @alternate; color: @text; padding: 5px; border: 0; }
+        QHeaderView::section { background: @accentSurface; color: @text; padding: 5px; border: 0; }
         QToolButton {
             background: @alternate; border: 1px solid @mid; border-radius: 6px; padding: 5px 6px;
         }
@@ -629,7 +599,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         QPushButton#panelShortcut:focus { border-color: @accent; }
         QPushButton#panelShortcut:pressed { background: @button; }
         QPushButton#historySeries { text-align: left; padding: 5px 8px; color: @muted; }
-        QPushButton#historySeries:checked { background: @alternate; color: @text; border-color: @edge; }
+        QPushButton#historySeries:checked { background: @accentSurface; color: @text; border-color: @mid; }
         QPushButton#historySeries:hover { background: @button; }
         QPushButton#historySeries:focus { border-color: @accent; }
 
@@ -668,6 +638,16 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         QSlider::handle:horizontal:hover { background: @button; }
         QSlider::handle:horizontal:pressed { background: @alternate; }
         QSlider:focus::handle:horizontal { border-color: @text; }
+        QSlider::groove:vertical { width: 6px; background: @mid; border-radius: 3px; }
+        QSlider::add-page:vertical { background: @accent; border-radius: 3px; }
+        QSlider::handle:vertical {
+            height: 16px; margin: 0 -6px; border: 2px solid @accent;
+            border-radius: 9px; background: @base;
+        }
+        QSlider::handle:vertical:hover { background: @accentSurface; }
+        QSlider:focus::handle:vertical { border-color: @text; }
+        QSlider::add-page:vertical:disabled { background: @edge; }
+        QSlider::handle:vertical:disabled { border-color: @edge; }
         QSlider::sub-page:horizontal:disabled { background: @edge; }
         QSlider::handle:horizontal:disabled { border-color: @edge; background: @alternate; }
     )");
@@ -679,6 +659,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
     };
     for (const auto &[token, role] : colors)
         style.replace(QLatin1String(token), palette.color(role).name());
+    style.replace(QStringLiteral("@accentSurface"), tint(palette.color(QPalette::Base), .15).name());
     style.replace(QStringLiteral("@accentHover"), accent.lighter(112).name());
     style.replace(QStringLiteral("@accentPressed"), accent.darker(112).name());
     style.replace(QStringLiteral("@accentText"), accent.name());

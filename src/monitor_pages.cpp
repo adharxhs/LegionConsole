@@ -1,5 +1,6 @@
 #include "monitor_pages.h"
 #include "network_page.h"
+#include "reading_bar.h"
 
 #include <QComboBox>
 #include <QFrame>
@@ -140,8 +141,7 @@ void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snaps
         {"cpu/temp", availableValue(snapshot[legion::CpuTemperature])},
         {"ram/percent", percentOf(indicators.ramGiB)},
         {"ram/used", indicators.ramGiB ? legion::Value{indicators.ramGiB->used} : legion::Value{}},
-        {"swap/used", indicators.swapGiB && indicators.swapGiB->total > 0
-            ? legion::Value{indicators.swapGiB->used} : legion::Value{}}
+        {"swap/percent", percentOf(indicators.swapGiB)}
     };
     for (const auto &[id, usage] : indicators.cores)
         readings.emplace(QStringLiteral("cpu/%1").arg(id), availableValue(usage));
@@ -190,14 +190,16 @@ MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
 
 CpuPage::CpuPage(const LiveHistory &history)
 {
+    auto *meterCard = card(*body_, tr("CPU utilization"), 0);
     auto *threads = card(*body_, tr("Logical CPUs"), 2);
     threads->parentWidget()->setAccessibleName(tr("Logical CPU readings"));
     auto *overview = card(*body_);
-    total_ = new LiveGraph(history, tr("Overall utilization"), {{tr("CPU"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
+    total_ = new LiveGraph(history, tr("Utilization history"), {{tr("CPU"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
     total_->setKeys({"cpu/total", "cpu/temp"});
     overview->addWidget(total_, 1);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
-    overview->addWidget(summary_);
+    meterCard->addWidget(total_->meterWidget());
+    meterCard->addWidget(summary_);
     selection_ = label(tr("Choose a logical CPU to expand its history"));
     threads->addWidget(selection_);
     cores_ = new QGridLayout;
@@ -321,22 +323,58 @@ void CpuPage::placeCpus(int columns)
 
 MemoryPage::MemoryPage(const LiveHistory &history)
 {
+    auto *meterCard = card(*body_, {}, 0);
+    auto *meterRow = new QHBoxLayout;
+    meterRow->setSpacing(18);
+    meterCard->addLayout(meterRow);
+    ram_ = new LiveGraph(history, tr("RAM history"), {{tr("Used RAM"), "%"}}, 100, true);
+    ram_->setKeys({"ram/percent"});
+    swap_ = new LiveGraph(history, tr("Swap history"), {{tr("Used swap"), "%"}}, 100, true);
+    swap_->setKeys({"swap/percent"});
+    auto *ramPanel = new QVBoxLayout;
+    auto *swapPanel = new QVBoxLayout;
+    meterRow->addLayout(ramPanel, 1);
+    meterRow->addLayout(swapPanel, 1);
+    ramPanel->addWidget(label(tr("RAM utilization"), "panelTitle"));
+    ramPanel->addWidget(ram_->meterWidget());
+    ramCapacity_ = new ReadingBar(tr("RAM used / total"), tr("GiB"), true);
+    ramPanel->addWidget(ramCapacity_);
+    swapPanel->addWidget(label(tr("Swap utilization"), "panelTitle"));
+    swapPanel->addWidget(swap_->meterWidget());
+    swapCapacity_ = new ReadingBar(tr("Swap used / total"), tr("GiB"), true);
+    swapPanel->addWidget(swapCapacity_);
     auto *memory = card(*body_);
     values_ = details(*memory, std::array{tr("RAM used"), tr("RAM available"), tr("RAM total"), tr("RAM cache"),
                                          tr("Swap used"), tr("Swap free"), tr("Swap total")});
-    ram_ = new LiveGraph(history, tr("RAM history"), {{tr("Used RAM"), "%"}}, 100, true);
-    ram_->setKeys({"ram/percent"});
-    swap_ = new LiveGraph(history, tr("Swap history"), {{tr("Used swap"), "GiB"}});
-    swap_->setKeys({"swap/used"});
-    card(*body_)->addWidget(ram_, 1);
-    card(*body_)->addWidget(swap_, 1);
+    historyLayout_ = new QGridLayout;
+    historyLayout_->setSpacing(16);
+    historyLayout_->addWidget(ram_, 0, 0);
+    historyLayout_->addWidget(swap_, 1, 0);
+    historyLayout_->setRowStretch(0, 1);
+    historyLayout_->setRowStretch(1, 1);
+    historyLayout_->setColumnStretch(0, 1);
+    card(*body_, {}, 2)->addLayout(historyLayout_, 1);
+}
+
+void MemoryPage::resizeEvent(QResizeEvent *event)
+{
+    MonitorPage::resizeEvent(event);
+    const bool wide = viewport()->width() >= 850;
+    if (!historyLayout_ || wide == wideHistory_)
+        return;
+    wideHistory_ = wide;
+    historyLayout_->removeWidget(swap_);
+    historyLayout_->addWidget(swap_, wide ? 0 : 1, wide ? 1 : 0);
+    historyLayout_->setColumnStretch(1, wide ? 1 : 0);
+    historyLayout_->setRowStretch(1, wide ? 0 : 1);
 }
 
 void MemoryPage::updateReadings(const legion::Indicators &indicators, const legion::SystemSample &system)
 {
     const auto ram = indicators.ramGiB;
     const auto swap = indicators.swapGiB;
-    swap_->setMinimumCeiling(swap ? swap->total : 0);
+    ramCapacity_->setValue(ram);
+    swapCapacity_->setValue(swap, swap && swap->total == 0 ? tr("Swap is disabled") : tr("Unavailable"));
     const std::array values{
         ram ? legion::Value{ram->used} : legion::Value{}, divide(system.availableMemory, GiB),
         ram ? legion::Value{ram->total} : legion::Value{}, divide(system.cachedMemory, GiB),
@@ -374,10 +412,12 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
             layout->addWidget(view.title);
             view.state = label({});
             layout->addWidget(view.state);
+            view.load = new LiveGraph(history_, tr("GPU utilization history"),
+                                      {{tr("Usage"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
+            view.load->setKeys({monitorKey("gpu", gpu.address, "usage"), monitorKey("gpu", gpu.address, "temperature")});
+            layout->addWidget(view.load->meterWidget());
             view.details = details(*layout, std::array{tr("VRAM"), tr("Shared memory"), tr("Graphics clock"),
                                                         tr("Temperature"), tr("Power draw")});
-            view.load = new LiveGraph(history_, tr("GPU utilization"), {{tr("Usage"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
-            view.load->setKeys({monitorKey("gpu", gpu.address, "usage"), monitorKey("gpu", gpu.address, "temperature")});
             layout->addWidget(view.load, 1);
         }
         view.title->setText(gpu.name.empty() ? address : text(gpu.name));

@@ -182,6 +182,14 @@ private slots:
         const auto ceilings = legion::fanCurveCeilings(points);
         QCOMPARE(ceilings[0], std::optional(4200));
         QCOMPARE(ceilings[1], std::optional(4500));
+        write(prefix + "fan1_input", "3700\n");
+        write(prefix + "fan2_input", "3700\n");
+        write(prefix + "pwm2_auto_point1_pwm", "107\n");
+        legion::LinuxTelemetry telemetry(root.path().toStdString());
+        legion::Indicators indicators;
+        telemetry.sample(&indicators);
+        QCOMPARE(indicators.fanMax[0], std::optional(4200.0));
+        QCOMPARE(indicators.fanMax[1], std::optional(4500.0));
     }
 
     void writesOnlyTheSelectedFanTargetUnderVerifiedConditions()

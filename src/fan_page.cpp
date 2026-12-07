@@ -136,7 +136,7 @@ protected:
                                  tr("%1°").arg(*points_[i].upper[0]));
         }
 
-        const std::array fanColors{palette.highlight().color(), QColor("#83daca")};
+        const std::array fanColors{palette.highlight().color(), palette.link().color()};
         for (int fan = 0; fan < int(fanColors.size()); ++fan) {
             const auto color = fanColors[fan];
             const QPen line(color, 2, fan == 0 ? Qt::SolidLine : Qt::DashLine);
