@@ -193,6 +193,7 @@ CpuPage::CpuPage(const LiveHistory &history)
     auto *meterCard = card(*body_, tr("CPU utilization"), 0);
     auto *threads = card(*body_, tr("Logical CPUs"), 2);
     threads->parentWidget()->setAccessibleName(tr("Logical CPU readings"));
+    threads->parentWidget()->setMinimumHeight(220);
     auto *overview = card(*body_);
     total_ = new LiveGraph(history, tr("Utilization history"), {{tr("CPU"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
     total_->setKeys({"cpu/total", "cpu/temp"});
