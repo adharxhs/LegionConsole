@@ -17,6 +17,7 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QCryptographicHash>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
@@ -32,14 +33,19 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QIcon>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QLockFile>
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSessionManager>
+#include <QShortcut>
 #include <QStandardPaths>
 #include <QSettings>
 #include <QSysInfo>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -189,7 +195,8 @@ int main(int argc, char **argv)
                                       "scenario", "normal");
     const QCommandLineOption exitAfter("exit-after-ms", "Close after this many milliseconds.",
                                        "milliseconds");
-    parser.addOptions({simulate, exitAfter});
+    const QCommandLineOption background("background", "Collect readings without showing a window.");
+    parser.addOptions({simulate, exitAfter, background});
     parser.process(app);
 
     const bool simulated = parser.isSet(simulate);
@@ -217,16 +224,44 @@ int main(int argc, char **argv)
         qCritical("Could not create the Legion Console data directory");
         return 1;
     }
+    const auto activationName = QStringLiteral("legion-console-")
+        + QString::fromLatin1(QCryptographicHash::hash(dataDirectory.toUtf8(),
+                                                     QCryptographicHash::Sha256).toHex().left(32));
     QLockFile instanceLock(QDir(dataDirectory).filePath("instance.lock"));
     instanceLock.setStaleLockTime(0);
     if (!instanceLock.tryLock()) {
         if (instanceLock.error() == QLockFile::LockFailedError) {
-            qInfo("Legion Console is already running");
-            return 0;
+            if (parser.isSet(background) || app.isSessionRestored())
+                return 0;
+            // A login launch can acquire the lock before its activation socket is ready.
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                QLocalSocket socket;
+                socket.connectToServer(activationName, QIODevice::ReadOnly);
+                if (socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(50))
+                    return 0;
+                QThread::msleep(50);
+            }
+            qWarning("Legion Console is already running but could not open its window");
+            return 1;
         }
         qCritical("Could not lock the Legion Console data directory");
         return 1;
     }
+
+    QLocalServer activationServer;
+    activationServer.setSocketOptions(QLocalServer::UserAccessOption);
+    QLocalServer::removeServer(activationName);
+    const bool canActivate = activationServer.listen(activationName);
+    if (!canActivate) {
+        qWarning() << "Could not listen for Legion Console launcher activation:"
+                   << activationServer.errorString();
+        if (parser.isSet(background) || app.isSessionRestored())
+            return 1;
+    }
+    app.setQuitOnLastWindowClosed(!canActivate);
+    QObject::connect(&app, &QGuiApplication::saveStateRequest, &app, [](QSessionManager &manager) {
+        manager.setRestartHint(QSessionManager::RestartNever);
+    });
 
     QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
     LiveHistory monitorHistory;
@@ -401,7 +436,8 @@ int main(int argc, char **argv)
         recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
         cpu->updateReadings(sample.telemetry, sample.indicators, sample.system);
         memory->updateReadings(sample.indicators, sample.system);
-        processes->updateReadings(sample.system);
+        if (window.isVisible())
+            processes->updateReadings(sample.system);
         network->updateReadings(sample.system);
         storage->updateReadings(sample.system);
         if (sample.power && sample.powerRevision == powerRevision) {
@@ -540,11 +576,29 @@ int main(int argc, char **argv)
     window.resize(1120, 760);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());
+    bool windowOpened = false;
     QObject::connect(&app, &QApplication::aboutToQuit, &window, [&] {
-        if (!simulated)
+        if (!simulated && windowOpened)
             settings.setValue("window/geometry", window.saveGeometry());
     });
-    window.show();
+    const auto showWindow = [&] {
+        windowOpened = true;
+        if (window.isMinimized())
+            window.setWindowState(window.windowState() & ~Qt::WindowMinimized);
+        window.show();
+        window.raise();
+        window.activateWindow();
+    };
+    QObject::connect(&activationServer, &QLocalServer::newConnection, &window, [&] {
+        while (auto *connection = activationServer.nextPendingConnection())
+            connection->deleteLater();
+        showWindow();
+    });
+    auto *quit = new QShortcut(QKeySequence::Quit, &window);
+    QObject::connect(quit, &QShortcut::activated, &app, &QApplication::quit);
+
+    if (!parser.isSet(background) && !app.isSessionRestored())
+        showWindow();
     const int result = app.exec();
     timer.stop();
     watcher.waitForFinished();

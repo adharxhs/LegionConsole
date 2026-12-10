@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Legion Console
+Comment=Collect laptop telemetry in the background
+Exec=legion-console --background
+Icon=legion-console-app
+Terminal=false
