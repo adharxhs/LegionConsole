@@ -1,4 +1,5 @@
 #include "fan_page.h"
+#include "graph_style.h"
 #include "control/charging_bus.h"
 #include "ui_format.h"
 
@@ -116,27 +117,30 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const auto area = plotArea();
         const auto &palette = window()->palette();
+        if (area.width() <= 0 || area.height() <= 0)
+            return;
         const int maxValue = rpmCeiling_ > 0 ? rpmCeiling_ : 100;
+        const int lineHeight = painter.fontMetrics().height();
         for (int tick = 0; tick <= 4; ++tick) {
             const auto y = area.bottom() - area.height() * tick / 4;
             painter.setPen(palette.color(QPalette::Mid));
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             painter.setPen(palette.color(QPalette::Text));
-            painter.drawText(QRectF(0, y - 10, area.left() - 8, 20), Qt::AlignRight | Qt::AlignVCenter,
-                             QString::number(qRound(maxValue * tick / 4.0)));
+            painter.drawText(QRectF(0, y - lineHeight / 2.0, area.left() - 8, lineHeight),
+                             Qt::AlignRight | Qt::AlignVCenter, speedLabel(qRound(maxValue * tick / 4.0)));
         }
-        const int labelEvery = std::max(1, int(std::ceil(41 / std::max(1.0, stepWidth()))));
+        QList<QPair<double, QString>> temperatures;
         for (int i = 0; i < int(points_.size()); ++i) {
-            if (i % labelEvery != 0 && i != selected_)
+            const auto value = points_[i].upper[0];
+            if (!value || (i > 0 && value == points_[i - 1].upper[0]))
                 continue;
-            if (i != selected_ && i > 0 && points_[i].upper[0] == points_[i - 1].upper[0])
-                continue;
-            if (i != selected_ && selected_ >= 0 && std::abs(xFor(i) - xFor(selected_)) < 39)
-                continue;
-            if (points_[i].upper[0])
-                painter.drawText(QRectF(xFor(i) - 21, area.bottom() + 6, 42, 20), Qt::AlignCenter,
-                                 tr("%1°").arg(*points_[i].upper[0]));
+            const auto x = xFor(i);
+            painter.setPen(palette.color(QPalette::Mid));
+            painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            temperatures.append({x, tr("%1 °C").arg(*value)});
         }
+        painter.setPen(palette.color(QPalette::Text));
+        drawHorizontalTickLabels(painter, area, width(), temperatures);
 
         const std::array fanColors{palette.highlight().color(), palette.link().color()};
         for (int fan = 0; fan < int(fanColors.size()); ++fan) {
@@ -182,23 +186,25 @@ protected:
     {
         if (event->button() != Qt::LeftButton || points_.empty())
             return;
-        const int point = std::clamp(qRound((event->position().x() - xFor(0)) / std::max(1.0, stepWidth())),
-                                     0, int(points_.size()) - 1);
+        int selectedPoint = -1;
         int selectedFan = -1;
         double nearest = 13;
-        for (const int fan : {fan_, 1 - fan_}) {
-            if (const auto location = position(point, fan)) {
-                const double distance = QLineF(*location, event->position()).length();
-                if (distance < nearest) {
-                    selectedFan = fan;
-                    nearest = distance;
+        for (int point = 0; point < int(points_.size()); ++point) {
+            for (const int fan : {fan_, 1 - fan_}) {
+                if (const auto location = position(point, fan)) {
+                    const double distance = QLineF(*location, event->position()).length();
+                    if (distance < nearest) {
+                        selectedPoint = point;
+                        selectedFan = fan;
+                        nearest = distance;
+                    }
                 }
             }
         }
         if (selectedFan >= 0) {
             dragged_ = false;
             dragStart_ = event->position().y();
-            dragging_ = selectPoint(point, selectedFan);
+            dragging_ = selectPoint(selectedPoint, selectedFan);
         }
     }
 
@@ -221,11 +227,26 @@ protected:
     }
 
 private:
-    QRectF plotArea() const { return QRectF(rect()).adjusted(54, 14, -22, -29); }
-    double stepWidth() const { return plotArea().width() / std::max(1, int(points_.size()) - 1); }
+    QString speedLabel(int value) const
+    {
+        return rpmCeiling_ > 0 ? tr("%1 RPM").arg(value) : tr("%1%").arg(value);
+    }
+
+    QRectF plotArea() const
+    {
+        const auto metrics = fontMetrics();
+        return QRectF(rect()).adjusted(metrics.horizontalAdvance(speedLabel(rpmCeiling_ > 0 ? rpmCeiling_ : 100)) + 12,
+            metrics.height() / 2.0 + 4, -metrics.horizontalAdvance(tr("127 °C")) / 2.0 - 4, -metrics.height() - 10);
+    }
+
     double xFor(int point) const
     {
-        return points_.size() == 1 ? plotArea().center().x() : plotArea().left() + stepWidth() * point;
+        const auto area = plotArea();
+        const int first = points_.front().upper[0].value_or(0);
+        const int last = points_.back().upper[0].value_or(first);
+        const int temperature = points_[point].upper[0].value_or(first);
+        return last > first ? area.left() + area.width() * (temperature - first) / (last - first)
+                            : area.center().x();
     }
     double yFor(double fraction) const { return plotArea().bottom() - plotArea().height() * fraction; }
 

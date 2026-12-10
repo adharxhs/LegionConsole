@@ -111,9 +111,6 @@ public:
             if (!value.isNull() && std::isfinite(value.toDouble()))
                 points_.back().values[found - series.begin()] = value.toDouble();
         }
-        // Leave room before the first sample without filling a fresh session with empty time.
-        if (!points_.empty())
-            start_ = std::max(start_, points_.front().time - 3000);
         if (inspection_ && (*inspection_ < start_ || *inspection_ > end_))
             inspection_.reset();
         updateReadout();
@@ -136,7 +133,7 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        const auto area = plotArea();
+        const auto area = area_;
         if (area.contains(event->position()) && !points_.empty()) {
             const auto fraction = (event->position().x() - area.left()) / area.width();
             inspect(points_[closest(start_ + qRound64(fraction * (end_ - start_)))].time);
@@ -173,8 +170,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const auto foreground = palette().color(QPalette::Text);
         const auto grid = palette().color(QPalette::Mid);
-        const auto area = plotArea();
-        if (area.width() <= 0 || area.height() <= 0 || end_ <= start_)
+        if (end_ <= start_)
             return;
         if (hasFocus()) {
             painter.setPen(QPen(window()->palette().color(QPalette::Highlight), 1));
@@ -201,7 +197,28 @@ protected:
         }
         low[Temperature] = std::floor(low[Temperature] / 20) * 20;
         high[Temperature] = std::ceil(high[Temperature] / 20) * 20;
-        high[Speed] = std::ceil(high[Speed] / 500) * 500;
+        high[Speed] = std::ceil(high[Speed] / 1000) * 1000;
+        const auto metrics = painter.fontMetrics();
+        std::array<QString, 5> leftLabels, rightLabels;
+        int leftMargin = 8, rightMargin = metrics.horizontalAdvance(tr("Now")) / 2 + 4;
+        for (int tick = 0; tick <= 4; ++tick) {
+            const auto value = [&](Scale scale) { return qRound(low[scale] + (high[scale] - low[scale]) * tick / 4); };
+            QStringList labels;
+            if (visible[Usage])
+                labels.append(tr("%1%").arg(value(Usage)));
+            if (visible[Temperature])
+                labels.append(tr("%1 °C").arg(value(Temperature)));
+            leftLabels[tick] = labels.join(" · ");
+            if (visible[Speed])
+                rightLabels[tick] = tr("%1 RPM").arg(value(Speed));
+            leftMargin = std::max(leftMargin, metrics.horizontalAdvance(leftLabels[tick]) + 10);
+            rightMargin = std::max(rightMargin, metrics.horizontalAdvance(rightLabels[tick]) + 10);
+        }
+        area_ = QRectF(rect()).adjusted(leftMargin, metrics.height() / 2.0 + 3,
+                                       -rightMargin, -metrics.height() - 10);
+        const auto area = area_;
+        if (area.width() <= 0 || area.height() <= 0)
+            return;
         const auto xAt = [&](qint64 time) {
             return area.left() + area.width() * (time - start_) / double(end_ - start_);
         };
@@ -213,37 +230,29 @@ protected:
         for (int tick = 0; tick <= 4; ++tick) {
             const double fraction = tick / 4.0;
             const double y = area.bottom() - area.height() * fraction;
-            const auto tickValue = [&](Scale scale) { return qRound(low[scale] + (high[scale] - low[scale]) * fraction); };
             painter.setPen(grid);
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             painter.setPen(foreground);
-            QStringList labels;
-            if (visible[Usage])
-                labels.append(tr("%1%").arg(tickValue(Usage)));
-            if (visible[Temperature])
-                labels.append(tr("%1 °C").arg(tickValue(Temperature)));
-            painter.drawText(QRectF(0, y - 9, area.left() - 8, 18), Qt::AlignRight | Qt::AlignVCenter, labels.join(" · "));
-            if (visible[Speed])
-                painter.drawText(QRectF(area.right() + 8, y - 9, 64, 18), Qt::AlignVCenter,
-                                 tr("%1 RPM").arg(tickValue(Speed)));
+            painter.drawText(QRectF(0, y - metrics.height() / 2.0, area.left() - 8, metrics.height()),
+                             Qt::AlignRight | Qt::AlignVCenter, leftLabels[tick]);
+            painter.drawText(QRectF(area.right() + 8, y - metrics.height() / 2.0, rightMargin - 8, metrics.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter, rightLabels[tick]);
         }
 
         const auto duration = end_ - start_;
         const int divisions = area.width() < 570 ? 2 : 4;
+        QList<QPair<double, QString>> timeTicks;
         for (int tick = 0; tick <= divisions; ++tick) {
-            const auto time = start_ + (end_ - start_) * tick / divisions;
+            const auto time = start_ + duration * tick / divisions;
             const auto x = xAt(time);
-            const auto label = tick == divisions ? tr("Now")
+            timeTicks.append({x, tick == divisions ? tr("Now")
                 : formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(time),
-                                  duration > 43200 * second, duration <= 60 * second);
-            const int labelWidth = painter.fontMetrics().horizontalAdvance(label) + 4;
-            const auto left = std::clamp(x - labelWidth / 2.0, 0.0, double(qMax(0, width() - labelWidth)));
+                                  duration > 43200 * second, duration <= 60 * second)});
             painter.setPen(grid);
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            painter.setPen(foreground);
-            if (tick != 1 || divisions != 2 || area.width() >= labelWidth * 2)
-                painter.drawText(QRectF(left, area.bottom() + 5, labelWidth, 20), Qt::AlignCenter, label);
         }
+        painter.setPen(foreground);
+        drawHorizontalTickLabels(painter, area, width(), timeTicks);
         if (!hasReadings) {
             painter.drawText(area, Qt::AlignCenter, loadFailed_ ? tr("Could not read telemetry history")
                              : anySelected ? tr("No readings in this time range") : tr("Select a series to show its history"));
@@ -295,7 +304,7 @@ private:
         std::array<std::optional<double>, series.size()> values;
     };
 
-    QRectF plotArea() const { return QRectF(rect()).adjusted(105, 12, -72, -31); }
+    QRectF area_;
 
     QPen seriesPen(std::size_t index) const
     {

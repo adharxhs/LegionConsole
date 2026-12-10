@@ -25,11 +25,7 @@ constexpr qint64 maxGap = 4000;
 
 QString axisValue(double value)
 {
-    if (std::abs(value) >= 1e6)
-        return formatNumber(value / 1e6) + QStringLiteral("M");
-    if (std::abs(value) >= 1e3)
-        return formatNumber(value / 1e3) + QStringLiteral("k");
-    return formatNumber(value);
+    return value != 0 && std::abs(value) < .01 ? QString::number(value, 'g', 2) : formatNumber(value);
 }
 
 QLabel *plainLabel(const QString &text, const char *name)
@@ -104,7 +100,7 @@ legion::Value percentOf(std::optional<legion::Capacity> capacity)
 class LivePlot final : public QWidget {
 public:
     LivePlot(LiveGraph &graph, double minimumCeiling, bool compact)
-        : QWidget(&graph), graph_(graph), minimumCeiling_(minimumCeiling), compact_(compact)
+        : QWidget(&graph), graph_(graph), minimumCeiling_(minimumCeiling)
     {
         setObjectName("livePlot");
         setMouseTracking(true);
@@ -124,66 +120,101 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const auto colors = window()->palette();
-        const auto area = plotArea();
         if (hasFocus()) {
             painter.setPen(colors.color(QPalette::Highlight));
             painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 5, 5);
         }
-        if (area.width() < 1 || area.height() < 1)
-            return;
-
         const auto end = graph_.history_.latestTime();
-        qint64 first = end;
-        double maximum = minimumCeiling_, minimum = 0;
-        bool measured = false;
-        for (const auto &key : graph_.keys_) {
-            for (const auto &point : graph_.history_.points(key)) {
-                if (point.time < start())
-                    continue;
-                first = std::min(first, point.time);
-                if (!point.value)
-                    continue;
-                measured = true;
-                maximum = std::max(maximum, *point.value);
-                minimum = std::min(minimum, *point.value);
+        const auto beginning = start();
+        struct Axis {
+            QString unit;
+            double minimum = 0;
+            double maximum = 0;
+            bool measured = false;
+            int margin = 8;
+            QStringList labels;
+        };
+        Axis primary, secondary;
+        primary.maximum = minimumCeiling_;
+        if (!graph_.series_.empty())
+            primary.unit = graph_.series_.front().unit;
+        for (const auto &series : graph_.series_) {
+            if (series.unit != primary.unit) {
+                secondary.unit = series.unit;
+                secondary.maximum = series.unit == QStringLiteral("°C") ? 100 : 0;
+                break;
             }
         }
-        const auto beginning = std::max(start(), std::min(first - 1500, end - 10000));
-        if (maximum == minimum)
-            maximum = minimum + 1;
-        const auto position = [&](qint64 time, double value) {
-            return QPointF(area.left() + area.width() * (time - beginning) / double(end - beginning),
-                           area.bottom() - area.height() * (value - minimum) / (maximum - minimum));
+        const auto &series = graph_.series_;
+        const auto axisFor = [&](qsizetype index) -> Axis & {
+            return std::size_t(index) < series.size() && !secondary.unit.isEmpty() &&
+                series[index].unit == secondary.unit ? secondary : primary;
         };
-        xStart_ = beginning;
+        for (qsizetype index = 0; index < graph_.keys_.size(); ++index) {
+            auto &axis = axisFor(index);
+            for (const auto &point : graph_.history_.points(graph_.keys_[index])) {
+                if (point.time < beginning || !point.value)
+                    continue;
+                axis.measured = true;
+                axis.maximum = std::max(axis.maximum, *point.value);
+                axis.minimum = std::min(axis.minimum, *point.value);
+            }
+        }
+        const auto metrics = painter.fontMetrics();
+        const auto prepareAxis = [&](Axis &axis, double floor) {
+            if (!axis.measured && floor == 0)
+                return;
+            if (axis.maximum > floor || axis.maximum == axis.minimum)
+                axis.maximum = axis.minimum + roundedGraphCeiling(axis.maximum - axis.minimum);
+            for (int tick = 0; tick <= 2; ++tick) {
+                auto label = axisValue(axis.minimum + (axis.maximum - axis.minimum) * tick / 2);
+                if (!axis.unit.isEmpty())
+                    label += (axis.unit == "%" ? QString() : QStringLiteral(" ")) + axis.unit;
+                axis.margin = std::max(axis.margin, metrics.horizontalAdvance(label) + 12);
+                axis.labels << label;
+            }
+        };
+        prepareAxis(primary, minimumCeiling_);
+        prepareAxis(secondary, secondary.unit == QStringLiteral("°C") ? 100 : 0);
+        area_ = QRectF(rect()).adjusted(primary.margin, metrics.height() / 2.0 + 3,
+                                       -std::max(secondary.margin, metrics.horizontalAdvance(tr("Now")) / 2 + 4),
+                                       -metrics.height() - 10);
+        const auto area = area_;
+        if (area.width() < 1 || area.height() < 1)
+            return;
+        const auto xAt = [&](qint64 time) {
+            return area.left() + area.width() * (time - beginning) / double(end - beginning);
+        };
+        QList<QPair<double, QString>> timeTicks;
         for (int tick = 0; tick <= 2; ++tick) {
-            const auto value = minimum + (maximum - minimum) * tick / 2;
-            const auto y = position(end, value).y();
+            const auto y = area.bottom() - area.height() * tick / 2;
             painter.setPen(colors.color(QPalette::Mid));
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             painter.setPen(colors.color(QPalette::Text));
-            painter.drawText(QRectF(2, y - 9, area.left() - 9, 18), Qt::AlignRight | Qt::AlignVCenter,
-                             axisValue(value));
+            if (!primary.labels.isEmpty())
+                painter.drawText(QRectF(2, y - metrics.height() / 2.0, area.left() - 9, metrics.height()),
+                                 Qt::AlignRight | Qt::AlignVCenter, primary.labels[tick]);
+            if (!secondary.labels.isEmpty())
+                painter.drawText(QRectF(area.right() + 8, y - metrics.height() / 2.0, secondary.margin - 8, metrics.height()),
+                                 Qt::AlignLeft | Qt::AlignVCenter, secondary.labels[tick]);
             const auto time = beginning + (end - beginning) * tick / 2;
-            const auto x = position(time, 0).x();
+            const auto x = xAt(time);
             painter.setPen(colors.color(QPalette::Mid));
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            painter.setPen(colors.color(QPalette::Text));
-            if (tick != 1 || area.width() > 240) {
-                const auto label = tick == 2 ? tr("Now")
-                    : formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(time));
-                const int labelWidth = painter.fontMetrics().horizontalAdvance(label) + 4;
-                const auto left = std::clamp(x - labelWidth / 2.0, 0.0, double(qMax(0, width() - labelWidth)));
-                painter.drawText(QRectF(left, area.bottom() + 4, labelWidth, 19), Qt::AlignCenter, label);
-            }
+            if (end || tick == 2)
+                timeTicks.append({x, tick == 2 ? tr("Now")
+                    : formatClockTime(*window(), QDateTime::fromMSecsSinceEpoch(time))});
         }
-        if (!measured) {
+        painter.setPen(colors.color(QPalette::Text));
+        drawHorizontalTickLabels(painter, area, width(), timeTicks);
+        if (!primary.measured && !secondary.measured) {
             painter.drawText(area.adjusted(4, 0, -4, 0), Qt::AlignCenter | Qt::TextWordWrap,
                              end ? tr("No readings in range") : tr("Waiting for readings…"));
             return;
         }
         painter.setClipRect(area.adjusted(-3, -3, 3, 3));
         for (qsizetype index = 0; index < graph_.keys_.size(); ++index) {
+            const auto &axis = axisFor(index);
             const auto &points = graph_.history_.points(graph_.keys_[index]);
             const auto pen = telemetrySeriesPen(index);
             painter.setPen(pen);
@@ -194,7 +225,8 @@ protected:
                     previous.reset();
                     continue;
                 }
-                const auto at = position(point.time, *point.value);
+                const auto fraction = (*point.value - axis.minimum) / (axis.maximum - axis.minimum);
+                const QPointF at(xAt(point.time), area.bottom() - area.height() * fraction);
                 if (previous && point.time - *previous <= maxGap) {
                     trace.lineTo(at);
                 } else {
@@ -206,7 +238,7 @@ protected:
             painter.drawPath(trace);
         }
         if (graph_.hovered_) {
-            const auto x = position(*graph_.hovered_, 0).x();
+            const auto x = xAt(*graph_.hovered_);
             painter.setPen(QPen(colors.color(QPalette::Text), 1, Qt::DashLine));
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
         }
@@ -214,18 +246,18 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        const auto area = plotArea();
+        const auto area = area_;
         if (!area.contains(event->position()) || graph_.keys_.isEmpty()) {
             inspect({});
             return;
         }
-        const auto ideal = xStart_ + qRound64((event->position().x() - area.left()) / area.width()
-                                             * (graph_.history_.latestTime() - xStart_));
+        const auto ideal = start() + qRound64((event->position().x() - area.left()) / area.width()
+                                             * (graph_.history_.latestTime() - start()));
         const auto &data = graph_.history_.points(graph_.keys_.front());
         auto point = std::ranges::lower_bound(data, ideal, {}, &LiveHistory::Point::time);
         if (point != data.begin() && (point == data.end() || ideal - std::prev(point)->time < point->time - ideal))
             --point;
-        inspect(point != data.end() ? std::optional{point->time} : std::nullopt);
+        inspect(point != data.end() && point->time >= start() ? std::optional{point->time} : std::nullopt);
     }
 
     void leaveEvent(QEvent *event) override
@@ -258,7 +290,6 @@ protected:
     }
 
 private:
-    QRectF plotArea() const { return QRectF(rect()).adjusted(compact_ ? 32 : 56, 12, -31, -25); }
     void inspect(std::optional<qint64> time)
     {
         if (graph_.hovered_ == time)
@@ -269,8 +300,7 @@ private:
     }
     LiveGraph &graph_;
     double minimumCeiling_;
-    bool compact_;
-    qint64 xStart_ = 0;
+    QRectF area_;
 };
 
 LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vector<Series> series,

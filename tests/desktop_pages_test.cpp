@@ -4,6 +4,7 @@
 #include "network_page.h"
 
 #include <QLabel>
+#include <QDir>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QLineEdit>
@@ -133,6 +134,15 @@ private slots:
         QCOMPARE(target->maximum(), 4200);
         QCOMPARE(visible[5]->value(), 41);
         QCOMPARE(visible.back()->value(), 42);
+        const auto captures = qEnvironmentVariable("LEGION_MONITOR_TEST_CAPTURES");
+        if (!captures.isEmpty() && QDir().mkpath(captures)) {
+            auto *plot = page.findChild<QWidget *>("fanCurvePlot");
+            QVERIFY(plot && plot->grab().save(QDir(captures).filePath("Fans-curve-axes.png")));
+            auto *history = page.findChild<QWidget *>("fanSpeedHistory");
+            QVERIFY(history);
+            auto *historyPlot = history->findChild<QWidget *>("livePlot");
+            QVERIFY(historyPlot && historyPlot->grab().save(QDir(captures).filePath("Fans-history-axes.png")));
+        }
     }
 
     void showsFanHistoryAndRevealsEditorOnlyInCustomMode()

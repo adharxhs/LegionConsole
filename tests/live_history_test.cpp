@@ -1,5 +1,7 @@
 #include "live_graph.h"
 #include "history.h"
+#include "graph_style.h"
+#include <QDir>
 #include "ui_format.h"
 
 #include <QTimeZone>
@@ -29,6 +31,15 @@ private slots:
         QCOMPARE(displayMetric(52.1, "°C"), QString("52.1 °C"));
         QCOMPARE(displayMetric(0.0008, "MiB/s"), QString("<0.01 MiB/s"));
         QCOMPARE(formatNumber(-0.001), QString("0"));
+    }
+
+    void roundsDynamicAxisWithoutClippingReadings()
+    {
+        QCOMPARE(roundedGraphCeiling(0), 1.0);
+        QCOMPARE(roundedGraphCeiling(0.00079), 0.0008);
+        QCOMPARE(roundedGraphCeiling(21), 40.0);
+        QCOMPARE(roundedGraphCeiling(134), 200.0);
+        QCOMPARE(roundedGraphCeiling(4200), 5000.0);
     }
 
     void keepsMissingDistinctFromZero()
@@ -89,6 +100,9 @@ private slots:
         QVERIFY(foundRoundedUsage);
         auto *plot = page.findChild<QWidget *>("historyPlot");
         QVERIFY(plot);
+        const auto captures = qEnvironmentVariable("LEGION_MONITOR_TEST_CAPTURES");
+        if (!captures.isEmpty() && QDir().mkpath(captures))
+            QVERIFY(plot->grab().save(QDir(captures).filePath("History-axes.png")));
         QTest::keyClick(plot, Qt::Key_Left);
         QVERIFY(time->text().contains(QLocale().amText()) || time->text().contains(QLocale().pmText()));
         page.setProperty(Clock24HourProperty, true);
