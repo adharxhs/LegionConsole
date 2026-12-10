@@ -44,7 +44,7 @@ private:
     void rebuildFaders();
     void syncFaders();
     void confirmTarget();
-    void applySharedCurve(int temperature, const QList<int> &speeds, bool save);
+    void applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced);
     void reapplySavedCurve();
 
     bool simulated_;
@@ -67,7 +67,8 @@ private:
     QHBoxLayout *faderLayout_;
     std::vector<QSlider *> faders_;
     std::vector<QLabel *> targets_;
-    QLabel *firstStepLabel_ = nullptr;
+    std::vector<QLabel *> temperatureLabels_;
+    bool spacedDraft_ = false;
     FanPreview *preview_;
     QComboBox *points_;
     QComboBox *fans_;

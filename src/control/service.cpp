@@ -124,19 +124,15 @@ public slots:
     }
 
     Q_SCRIPTABLE QString SetSharedFanCurve(int expectedTemperature, int temperature,
-                                            const QList<int> &fields)
+                                          const QList<int> &fields)
     {
-        constexpr int width = 3;
-        if (fields.isEmpty() || fields.size() > 8 * width || fields.size() % width ||
-            expectedTemperature < 0 || expectedTemperature > 127 || temperature < 0 || temperature > 127)
-            return QStringLiteral("invalid-target");
-        std::vector<legion::FanTarget> targets;
-        for (qsizetype i = 0; i < fields.size(); i += width)
-            targets.push_back({int(i / width + 1), 0, fields[i], fields[i + 1], fields[i + 2]});
-        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"),
-                         [expectedTemperature, temperature, targets] {
-            return QString::fromLatin1(legion::setSharedFanCurve(expectedTemperature, temperature, targets));
-        });
+        return applySharedFanCurve(expectedTemperature, temperature, fields, false);
+    }
+
+    Q_SCRIPTABLE QString SetSharedFanCurveSpaced(int expectedTemperature, int temperature,
+                                                const QList<int> &fields)
+    {
+        return applySharedFanCurve(expectedTemperature, temperature, fields, true);
     }
 
     Q_SCRIPTABLE QString SetFanTarget(int point, int fan, int currentPwm, int temperature, int rpm)
@@ -154,6 +150,21 @@ public slots:
     }
 
 private:
+    QString applySharedFanCurve(int expectedTemperature, int temperature, const QList<int> &fields, bool spaced)
+    {
+        constexpr int width = 3;
+        if (fields.isEmpty() || fields.size() > 8 * width || fields.size() % width ||
+            expectedTemperature < 0 || expectedTemperature > 127 || temperature < 0 || temperature > 127)
+            return QStringLiteral("invalid-target");
+        std::vector<legion::FanTarget> targets;
+        for (qsizetype i = 0; i < fields.size(); i += width)
+            targets.push_back({int(i / width + 1), 0, fields[i], fields[i + 1], fields[i + 2]});
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"),
+                         [expectedTemperature, temperature, targets, spaced] {
+            return QString::fromLatin1(legion::setSharedFanCurve(expectedTemperature, temperature, targets, "/", spaced));
+        });
+    }
+
     QString authorize(const QString &action, std::function<QString()> operation)
     {
         if (!calledFromDBus() || !message().service().startsWith(':'))

@@ -27,9 +27,10 @@ struct FanTarget {
 std::optional<std::pair<int, int>> fanTargetRange(const std::vector<FanCurvePoint> &points, int point, int fan);
 std::string_view fanCurveCapability(const std::filesystem::path &root = "/");
 std::string_view setFanTargets(const std::vector<FanTarget> &targets, const std::filesystem::path &root = "/");
+std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points, int first);
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
                                    const std::vector<FanTarget> &targets,
-                                   const std::filesystem::path &root = "/");
+                                   const std::filesystem::path &root = "/", bool spaced = false);
 std::string_view setFanTarget(const FanTarget &target, const std::filesystem::path &root = "/");
 
 std::array<std::optional<int>, 2> fanCurveCeilings(const std::vector<FanCurvePoint> &points);

@@ -259,6 +259,31 @@ private slots:
         const auto afterShared = legion::readFanCurve(path);
         QCOMPARE(afterShared[0].upper[0], std::optional(45));
         QCOMPARE(afterShared[0].upper[1], std::optional(60));
+        set(hwmon + "auto_points_size", "10\n");
+        const std::array originalUpper{70, 80, 90, 97, 97, 97, 97, 97, 105, 108};
+        const std::array originalLower{0, 60, 70, 80, 80, 80, 80, 80, 90, 94};
+        for (std::size_t point = 0; point < originalUpper.size(); ++point) {
+            for (int sensor = 1; sensor <= 2; ++sensor) {
+                const auto prefix = hwmon + QString("pwm%1_auto_point%2").arg(sensor).arg(point + 1);
+                set(prefix + "_temp", QByteArray::number(originalUpper[point]) + '\n');
+                set(prefix + "_temp_hyst", QByteArray::number(originalLower[point]) + '\n');
+                set(prefix + "_pwm", "107\n");
+            }
+        }
+        const std::vector<int> expected{45, 50, 60, 70, 80, 90, 100, 108, 108, 108};
+        QCOMPARE(legion::sharedFanTemperatures(legion::readFanCurve(path), 45), expected);
+        std::vector<legion::FanTarget> steps;
+        for (int point = 1; point < 9; ++point)
+            steps.push_back({point, 0, 107, originalUpper[point], 4200});
+        QCOMPARE(legion::setSharedFanCurve(70, 45, steps, path, true), "confirmed");
+        const auto spaced = legion::readFanCurve(path);
+        for (std::size_t point = 0; point < spaced.size(); ++point) {
+            QCOMPARE(spaced[point].upper[0], std::optional(expected[point]));
+            QCOMPARE(spaced[point].upper[1], std::optional(expected[point]));
+            QCOMPARE(spaced[point].pwm[0], std::optional(107));
+            QVERIFY(*spaced[point].lower[0] < *spaced[point].upper[0]);
+        }
+        QCOMPARE(spaced[1].lower[0], std::optional(45));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");

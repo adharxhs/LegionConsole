@@ -278,8 +278,26 @@ std::string_view setFanTargets(const std::vector<FanTarget> &targets, const Path
     return "confirmed";
 }
 
+std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points, int first)
+{
+    if (points.size() < 3 || first < 45 || !points.back().upper[0] ||
+        points.back().upper[0] != points.back().upper[1])
+        return {};
+    const int maximum = *points.back().upper[0];
+    if (first >= maximum)
+        return {};
+    std::vector<int> temperatures(points.size(), maximum);
+    temperatures[0] = first;
+    int next = first == 45 ? 50 : (first / 10 + 1) * 10;
+    for (std::size_t i = 1; i + 1 < temperatures.size(); ++i, next += 10)
+        temperatures[i] = std::min(next, maximum);
+    if (next < maximum)
+        return {}; // The hardware table cannot fit all requested steps.
+    return temperatures;
+}
+
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
-                                   const std::vector<FanTarget> &targets, const Path &root)
+                                   const std::vector<FanTarget> &targets, const Path &root, bool spaced)
 {
     const auto capability = fanCurveCapability(root);
     if (capability != "available")
@@ -292,7 +310,7 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         return "curve-changed";
 
     const bool changeTemperature = expectedTemperature != temperature;
-    if (changeTemperature) {
+    if (changeTemperature && !spaced) {
         for (int sensor = 0; sensor < 2; ++sensor) {
             if (!before.front().lower[sensor] || !before[1].upper[sensor] ||
                 temperature < 45 || temperature < *before.front().lower[sensor] ||
@@ -302,6 +320,19 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
     }
 
     auto expected = before;
+    if (spaced) {
+        const auto temperatures = sharedFanTemperatures(before, temperature);
+        if (temperatures.empty())
+            return "invalid-target";
+        for (std::size_t i = 0; i + 1 < temperatures.size(); ++i) {
+            for (int sensor = 0; sensor < 2; ++sensor) {
+                if (!before[i].upper[sensor] || !before[i].lower[sensor])
+                    return "invalid-target";
+                expected[i].upper[sensor] = temperatures[i];
+                expected[i].lower[sensor] = std::min(*before[i].lower[sensor], temperatures[i] - 5);
+            }
+        }
+    }
     std::vector<FanTarget> edits;
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const auto &target = targets[i];
@@ -321,25 +352,67 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         if (result != "confirmed")
             return result;
     }
-    if (changeTemperature) {
-        if (fanCurveCapability(root) != "available" || verifiedFanDevice(root) != device)
-            return edits.empty() ? "curve-changed" : "partial-application";
-        // PQCN applies this CPU threshold to both sensors when committing the table.
-        const auto attribute = device / (pointPrefix(0, 0) + "_temp");
-        if (readBounded(attribute, 0, 127) != expectedTemperature)
-            return edits.empty() ? "curve-changed" : "partial-application";
-        const auto value = std::to_string(temperature) + '\n';
-        const int descriptor = open(attribute.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_TRUNC);
-        if (descriptor < 0)
-            return edits.empty() ? "write-rejected" : "partial-application";
-        const auto written = write(descriptor, value.data(), value.size());
-        close(descriptor);
-        if (written != static_cast<ssize_t>(value.size()))
-            return "unknown-outcome";
+    if (changeTemperature && !spaced) {
         expected.front().upper[0] = temperature;
         expected.front().upper[1] = temperature;
     }
-    if (edits.empty() && !changeTemperature)
+    bool wrote = !edits.empty();
+    const auto setTemperature = [&](std::size_t point, int sensor, bool lower) -> bool {
+        const int from = (lower ? before[point].lower[sensor] : before[point].upper[sensor]).value_or(-1);
+        const int to = (lower ? expected[point].lower[sensor] : expected[point].upper[sensor]).value_or(-1);
+        if (from == to)
+            return true;
+        if (fanCurveCapability(root) != "available" || verifiedFanDevice(root) != device)
+            return false;
+        const auto attribute = device / (pointPrefix(sensor, int(point)) + (lower ? "_temp_hyst" : "_temp"));
+        // The controller may already have copied the CPU setting to the GPU field.
+        const auto current = readBounded(attribute, 0, 127);
+        if (current == to)
+            return true;
+        if (current != from)
+            return false;
+        const auto value = std::to_string(to) + '\n';
+        const int descriptor = open(attribute.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_TRUNC);
+        if (descriptor < 0)
+            return false;
+        const auto written = write(descriptor, value.data(), value.size());
+        close(descriptor);
+        if (written > 0)
+            wrote = true;
+        if (written != static_cast<ssize_t>(value.size()))
+            return false;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            if (readBounded(attribute, 0, 127) == to)
+                return true;
+            if (root != "/")
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return false;
+    };
+    if (spaced) {
+        // Lower the falling limits first, then lower rising limits cool to hot.
+        // Raise rising limits in reverse order to keep the live curve monotonic.
+        for (std::size_t i = 0; i + 1 < expected.size(); ++i) {
+            for (int sensor = 0; sensor < 2; ++sensor) {
+                if (!setTemperature(i, sensor, true))
+                    return wrote ? "partial-application" : "write-rejected";
+                if (expected[i].upper[sensor] <= before[i].upper[sensor] &&
+                    !setTemperature(i, sensor, false))
+                    return wrote ? "partial-application" : "write-rejected";
+            }
+        }
+        for (std::size_t i = expected.size() - 1; i-- > 0;) {
+            for (int sensor = 0; sensor < 2; ++sensor) {
+                if (expected[i].upper[sensor] > before[i].upper[sensor] &&
+                    !setTemperature(i, sensor, false))
+                    return wrote ? "partial-application" : "write-rejected";
+            }
+        }
+    } else if (changeTemperature && !setTemperature(0, 0, false)) {
+        return wrote ? "partial-application" : "write-rejected";
+    }
+    if (!wrote)
         return "confirmed";
 
     const auto matches = [&] {
