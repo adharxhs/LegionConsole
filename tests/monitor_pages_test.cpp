@@ -233,8 +233,24 @@ private slots:
                 const auto *overall = cpu->findChild<QWidget *>("utilizationDial");
                 const auto *historyPlot = cpu->findChild<QWidget *>("livePlot");
                 QVERIFY(coreCell && overall && historyPlot);
-                QVERIFY(coreCell->parentWidget()->height() >= historyPlot->parentWidget()->height());
-                QVERIFY(overall->mapTo(cpu, QPoint{}).y() < coreCell->mapTo(cpu, QPoint{}).y());
+                const auto *meterPanel = overall->parentWidget();
+                const auto *corePanel = coreCell->parentWidget();
+                const auto *historyPanel = historyPlot->parentWidget()->parentWidget();
+                const auto meterTop = meterPanel->mapTo(cpu, QPoint{});
+                const auto coreTop = corePanel->mapTo(cpu, QPoint{});
+                const auto historyTop = historyPanel->mapTo(cpu, QPoint{});
+                QCOMPARE(historyTop.x(), meterTop.x());
+                QVERIFY(historyTop.y() >= coreTop.y() + corePanel->height());
+                QVERIFY(historyTop.y() >= meterTop.y() + meterPanel->height());
+                if (cpu->viewport()->width() >= 740) {
+                    QCOMPARE(coreTop.y(), meterTop.y());
+                    QCOMPARE(corePanel->height(), meterPanel->height());
+                    QVERIFY(coreTop.x() > meterTop.x());
+                    QCOMPARE(historyPanel->width(), coreTop.x() - meterTop.x() + corePanel->width());
+                } else {
+                    QCOMPARE(coreTop.x(), meterTop.x());
+                    QVERIFY(coreTop.y() >= meterTop.y() + meterPanel->height());
+                }
             }
             capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
         }

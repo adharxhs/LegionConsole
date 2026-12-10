@@ -195,26 +195,27 @@ MonitorPage::MonitorPage(QWidget *parent) : QScrollArea(parent)
 CpuPage::CpuPage(const LiveHistory &history)
 {
     auto *meterCard = card(*body_, tr("CPU utilization"), 0);
-    auto *threads = card(*body_, tr("Logical CPUs"), 2);
+    auto *threads = card(*body_, tr("Logical CPUs"));
     coresPanel_ = threads->parentWidget();
     coresPanel_->setAccessibleName(tr("Logical CPU readings"));
     coresPanel_->setMinimumHeight(270);
     auto *overview = card(*body_);
-    historyPanel_ = overview->parentWidget();
+    auto *meterPanel = meterCard->parentWidget();
+    body_->removeWidget(meterPanel);
     body_->removeWidget(coresPanel_);
-    body_->removeWidget(historyPanel_);
     cpuPanels_ = new QGridLayout;
     cpuPanels_->setSpacing(12);
-    cpuPanels_->addWidget(coresPanel_, 0, 0);
-    cpuPanels_->addWidget(historyPanel_, 1, 0);
-    cpuPanels_->setRowStretch(0, 2);
+    cpuPanels_->addWidget(meterPanel, 0, 0);
+    cpuPanels_->addWidget(coresPanel_, 1, 0);
     cpuPanels_->setRowStretch(1, 1);
-    body_->insertLayout(body_->count() - 1, cpuPanels_, 1);
+    body_->insertLayout(0, cpuPanels_, 1);
     total_ = new LiveGraph(history, tr("CPU utilization history"), {{tr("Overall CPU"), "%"}}, 100, true);
     total_->setKeys({"cpu/total"});
     overview->addWidget(total_, 1);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
+    meterCard->addStretch(1);
     meterCard->addWidget(total_->meterWidget());
+    meterCard->addStretch(1);
     meterCard->addWidget(summary_);
     selection_ = label(tr("Choose a logical CPU to expand its history"));
     threads->addWidget(selection_);
@@ -240,7 +241,7 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
                                            [](double sum, const auto &pair) { return sum + pair.second; });
         average = total / system.coreClockMHz.size();
     }
-    summary_->setText(tr("Average clock  %1     ·     Temperature  %2")
+    summary_->setText(tr("Average clock  %1\nTemperature  %2")
         .arg(displayMetric(average, "MHz"),
              displayMetric(availableValue(snapshot[legion::CpuTemperature]), "°C")));
     std::set<unsigned> present;
@@ -320,17 +321,17 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
 void CpuPage::resizeEvent(QResizeEvent *event)
 {
     MonitorPage::resizeEvent(event);
-    const bool wide = viewport()->width() >= 1050;
+    const bool wide = viewport()->width() >= 740;
     if (cpuPanels_ && wide != wideCpuPanels_) {
         wideCpuPanels_ = wide;
-        cpuPanels_->removeWidget(historyPanel_);
-        cpuPanels_->addWidget(historyPanel_, wide ? 0 : 1, wide ? 1 : 0);
-        cpuPanels_->setColumnStretch(0, wide ? 3 : 1);
-        cpuPanels_->setColumnStretch(1, wide ? 2 : 0);
+        cpuPanels_->removeWidget(coresPanel_);
+        cpuPanels_->addWidget(coresPanel_, wide ? 0 : 1, wide ? 1 : 0);
+        cpuPanels_->setColumnStretch(0, wide ? 2 : 1);
+        cpuPanels_->setColumnStretch(1, wide ? 5 : 0);
         cpuPanels_->setRowStretch(1, wide ? 0 : 1);
     }
     const int available = viewport()->width() - 90;
-    const int columns = qBound(2, (wide ? available * 3 / 5 : available) / 135, 6);
+    const int columns = qBound(2, (wide ? available * 5 / 7 : available) / 135, 6);
     if (cores_ && columns_ != columns)
         placeCpus(columns);
 }
