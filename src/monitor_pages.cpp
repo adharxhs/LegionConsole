@@ -1,21 +1,25 @@
 #include "monitor_pages.h"
 #include "network_page.h"
 #include "reading_bar.h"
+#include "ui_format.h"
 
 #include <QComboBox>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 #include <algorithm>
 #include <numeric>
 #include <set>
+#include <utility>
 
 namespace {
 constexpr double GiB = 1024.0 * 1024 * 1024;
@@ -490,12 +494,44 @@ void NetworkMonitorPage::showInterface()
     traffic_->refresh();
 }
 
-StoragePage::StoragePage(const LiveHistory &history)
+StoragePage::StoragePage(const LiveHistory &history, bool simulated) : simulated_(simulated)
 {
     auto *drive = card(*body_, {}, 3);
     drives_ = deviceSelector(*drive, tr("Physical drive"));
     details_ = label(tr("Waiting for drive discovery"), "reading");
-    drive->addWidget(details_);
+    auto *driveActions = new QHBoxLayout;
+    driveActions->addWidget(details_, 1);
+    checkHealth_ = new QPushButton(tr("Check Health"));
+    checkHealth_->setObjectName("checkDriveHealth");
+    checkHealth_->setEnabled(false);
+    driveActions->addWidget(checkHealth_);
+    drive->addLayout(driveActions);
+    healthPanel_ = new QWidget;
+    healthPanel_->setObjectName("driveHealthResults");
+    auto *healthLayout = new QVBoxLayout(healthPanel_);
+    healthLayout->setContentsMargins(0, 4, 0, 8);
+    healthStatus_ = label({}, "panelTitle");
+    healthStatus_->setObjectName("driveHealthStatus");
+    healthLayout->addWidget(healthStatus_);
+    healthTimestamp_ = label({});
+    healthLayout->addWidget(healthTimestamp_);
+    healthMetrics_ = new QWidget;
+    auto *metricLayout = new QVBoxLayout(healthMetrics_);
+    metricLayout->setContentsMargins(0, 0, 0, 0);
+    healthValues_ = details(*metricLayout, std::array{tr("Endurance used"), tr("Available spare"),
+        tr("Lifetime host writes"), tr("Lifetime host reads"), tr("Temperature"),
+        tr("Power-on hours"), tr("Media errors / bad sectors"), tr("Error log entries")});
+    healthLayout->addWidget(healthMetrics_);
+    drive->addWidget(healthPanel_);
+    healthPanel_->hide();
+    connect(checkHealth_, &QPushButton::clicked, this, &StoragePage::checkDriveHealth);
+    connect(&healthWatcher_, &QFutureWatcherBase::finished, this, [this] {
+        const auto checkedDrive = std::exchange(requestedHealthDrive_, {});
+        if (checkedDrive == selectedHealthDrive_)
+            showDriveHealth(healthWatcher_.result());
+        checkHealth_->setEnabled(!selectedHealthDrive_.isEmpty());
+        checkHealth_->setText(tr("Check Health"));
+    });
     traffic_ = new LiveGraph(history, tr("Drive throughput"), {{tr("Read"), "MiB/s"}, {tr("Write"), "MiB/s"}});
     operations_ = new LiveGraph(history, tr("I/O operations"), {{tr("Reads"), "ops/s"}, {tr("Writes"), "ops/s"}});
     active_ = new LiveGraph(history, tr("Active time"), {{tr("Busy"), "%"}}, 100);
@@ -578,9 +614,70 @@ void StoragePage::updateReadings(const legion::SystemSample &system)
     }
 }
 
+void StoragePage::checkDriveHealth()
+{
+    const int index = drives_->currentIndex();
+    if (index < 0 || !requestedHealthDrive_.isEmpty())
+        return;
+
+    requestedHealthDrive_ = selectedHealthDrive_;
+    checkHealth_->setEnabled(false);
+    checkHealth_->setText(tr("Checking…"));
+    healthPanel_->hide();
+    const auto name = text(devices_.at(index).name);
+    const bool simulated = simulated_;
+    healthWatcher_.setFuture(QtConcurrent::run([name, simulated] {
+        return simulated ? legion::simulateDriveHealth(name) : legion::readDriveHealth(name);
+    }));
+}
+
+void StoragePage::showDriveHealth(const legion::DriveHealth &health)
+{
+    const bool available = health.sampledAt > 0;
+    const auto status = health.state == legion::DriveHealth::State::NoWarning
+        ? tr("SMART reports no current warning")
+        : health.state == legion::DriveHealth::State::Warning
+            ? tr("SMART reports a drive warning") : tr("SMART health status unavailable");
+    healthStatus_->setText(simulated_ && available ? tr("Simulated · %1").arg(status) : status);
+    if (health.warnings.isEmpty())
+        healthStatus_->setToolTip({});
+    else
+        healthStatus_->setToolTip(health.warnings.join(", "));
+
+    const auto stamp = available
+        ? formatClockTime(*window(), QDateTime::fromSecsSinceEpoch(health.sampledAt), true) : QString();
+    healthTimestamp_->setText(available
+        ? health.refreshFailed ? tr("Latest available SMART reading from %1. A fresh reading was unavailable.").arg(stamp)
+                               : tr("SMART reading from %1").arg(stamp)
+        : tr("No SMART data was available for this drive."));
+    const auto count = [](std::optional<quint64> value) {
+        return value ? QLocale().toString(*value) : tr("Unavailable");
+    };
+    const auto percentage = [](std::optional<quint64> value) {
+        return value ? formatPercent(double(*value)) : tr("Unavailable");
+    };
+    const auto terabytes = [](std::optional<quint64> bytes) {
+        return displayMetric(bytes ? legion::Value{*bytes / 1e12} : legion::Value{}, "TB");
+    };
+    const std::array values{percentage(health.wearPercent), percentage(health.sparePercent),
+        terabytes(health.bytesWritten), terabytes(health.bytesRead),
+        displayMetric(health.temperatureC, "°C"), count(health.powerOnHours),
+        count(health.mediaErrors ? health.mediaErrors : health.badSectors), count(health.errorLogEntries)};
+    for (std::size_t i = 0; i < healthValues_.size(); ++i)
+        healthValues_[i]->setText(values[i]);
+    healthMetrics_->setVisible(available);
+    healthPanel_->show();
+}
+
 void StoragePage::showDrive()
 {
     const auto index = drives_->currentIndex();
+    const auto selected = index >= 0 ? text(devices_.at(index).key) : QString();
+    if (selected != selectedHealthDrive_) {
+        selectedHealthDrive_ = selected;
+        healthPanel_->hide();
+    }
+    checkHealth_->setEnabled(index >= 0 && requestedHealthDrive_.isEmpty());
     for (auto *graph : {traffic_, operations_, active_})
         graph->setVisible(index >= 0);
     if (index < 0) {

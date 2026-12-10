@@ -1,6 +1,9 @@
 #pragma once
 
 #include "live_graph.h"
+#include "storage_health.h"
+
+#include <QFutureWatcher>
 
 #include <QScrollArea>
 
@@ -9,6 +12,7 @@ class QGridLayout;
 class QLabel;
 class QTableWidget;
 class QToolButton;
+class QPushButton;
 class QVBoxLayout;
 class ReadingBar;
 
@@ -99,7 +103,7 @@ private:
 
 class StoragePage final : public MonitorPage {
 public:
-    explicit StoragePage(const LiveHistory &history);
+    explicit StoragePage(const LiveHistory &history, bool simulated = false);
     void updateReadings(const legion::SystemSample &system);
 
 protected:
@@ -110,6 +114,18 @@ private:
     QGridLayout *driveGraphs_ = nullptr;
     bool wideGraphs_ = false;
     void showDrive();
+    void checkDriveHealth();
+    void showDriveHealth(const legion::DriveHealth &health);
+    bool simulated_;
+    QString selectedHealthDrive_;
+    QString requestedHealthDrive_;
+    QFutureWatcher<legion::DriveHealth> healthWatcher_;
+    QPushButton *checkHealth_;
+    QWidget *healthPanel_;
+    QWidget *healthMetrics_;
+    QLabel *healthStatus_;
+    QLabel *healthTimestamp_;
+    std::array<QLabel *, 8> healthValues_;
     QComboBox *drives_;
     QLabel *details_;
     LiveGraph *traffic_;

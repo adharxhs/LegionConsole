@@ -90,7 +90,7 @@ private slots:
         auto *gpu = new GraphicsPage(history);
         auto *processes = new ProcessPage(history, !physical);
         auto *network = new NetworkMonitorPage(history, !physical);
-        auto *storage = new StoragePage(history);
+        auto *storage = new StoragePage(history, !physical);
         const std::array<std::pair<QWidget *, QString>, 7> pages{{std::pair<QWidget *, QString>{overview, "Overview"}, {cpu, "CPU"}, {memory, "Memory"},
                                {gpu, "GPU"}, {processes, "Processes"}, {network, "Network"}, {storage, "Storage"}}};
         const std::array icons{"overview", "cpu", "memory", "graphics", "processes", "network", "storage"};
@@ -247,6 +247,68 @@ private slots:
         core->click();
         QVERIFY(labelContaining(*cpu, "CPU 0 history"));
         QVERIFY(cpu->findChild<QWidget *>("livePlot"));
+    }
+
+    void checksHealthOnlyOnRequestForTheSelectedDrive()
+    {
+        LiveHistory history;
+        StoragePage page(history, true);
+        page.resize(650, 480);
+        page.updateReadings(legion::simulateSystem(7, legion::Scenario::Normal));
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *button = page.findChild<QPushButton *>("checkDriveHealth");
+        auto *panel = page.findChild<QWidget *>("driveHealthResults");
+        QVERIFY(button && button->isEnabled());
+        QVERIFY(panel && !panel->isVisible());
+        auto selectors = page.findChildren<QComboBox *>();
+        auto it = std::ranges::find_if(selectors, [](const auto *box) {
+            return box->accessibleName() == "Physical drive";
+        });
+        QVERIFY(it != selectors.end());
+        auto *selector = *it;
+        QCOMPARE(selector->currentData().toString(), QString("nvme"));
+        button->click();
+        QTRY_VERIFY(panel->isVisible());
+        QVERIFY(labelContaining(*panel, "48.0%"));
+        QVERIFY(labelContaining(*panel, "108.12 TB"));
+
+        selector->setCurrentIndex(selector->findData("usb"));
+        QVERIFY(!panel->isVisible());
+        button->click();
+        QTRY_VERIFY(panel->isVisible());
+        QVERIFY(labelContaining(*panel, "No SMART data"));
+
+        selector->setCurrentIndex(selector->findData("nvme"));
+        QVERIFY(!panel->isVisible());
+    }
+
+    void checksHealthOnLiveDrive()
+    {
+        if (!qEnvironmentVariableIsSet("LEGION_STORAGE_HEALTH_TEST_LIVE"))
+            QSKIP("Live SMART check is opt-in");
+        LiveHistory history;
+        StoragePage page(history);
+        page.resize(720, 560);
+        legion::SystemMonitor monitor;
+        page.updateReadings(monitor.sample());
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *button = page.findChild<QPushButton *>("checkDriveHealth");
+        auto *panel = page.findChild<QWidget *>("driveHealthResults");
+        QVERIFY(button && button->isEnabled());
+        QVERIFY(panel && !panel->isVisible());
+        button->click();
+        QTRY_VERIFY_WITH_TIMEOUT(panel->isVisible(), 12000);
+        QVERIFY(labelContaining(*panel, "SMART reading from") ||
+                labelContaining(*panel, "Latest available SMART reading"));
+        QVERIFY(!labelContaining(*panel, "No SMART data"));
+        for (const auto *label : panel->findChildren<QLabel *>()) {
+            if (label->accessibleName() == "Endurance used" ||
+                label->accessibleName() == "Lifetime host writes")
+                qInfo().noquote() << label->accessibleName() << label->text();
+        }
+        capture(page, QStringLiteral("physical-drive-health"));
     }
 
     void preservesProcessSelectionAndScroll()

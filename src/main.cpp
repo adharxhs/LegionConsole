@@ -279,7 +279,7 @@ int main(int argc, char **argv)
     auto *graphics = new GraphicsPage(monitorHistory);
     auto *processes = new ProcessPage(monitorHistory, simulated);
     auto *network = new NetworkMonitorPage(monitorHistory, simulated);
-    auto *storage = new StoragePage(monitorHistory);
+    auto *storage = new StoragePage(monitorHistory, simulated);
     navigation->addPage(cpu, QObject::tr("CPU"), "cpu");
     navigation->addPage(memory, QObject::tr("Memory"), "memory");
     navigation->addPage(graphics, QObject::tr("GPU"), "graphics");
