@@ -206,17 +206,17 @@ CpuPage::CpuPage(const LiveHistory &history)
     cpuPanels_ = new QGridLayout;
     cpuPanels_->setSpacing(12);
     cpuPanels_->addWidget(meterPanel, 0, 0);
-    cpuPanels_->addWidget(coresPanel_, 1, 0);
-    cpuPanels_->setRowStretch(1, 1);
+    cpuPanels_->addWidget(coresPanel_, 0, 1);
+    cpuPanels_->setColumnStretch(0, 2);
+    cpuPanels_->setColumnStretch(1, 5);
     body_->insertLayout(0, cpuPanels_, 1);
     total_ = new LiveGraph(history, tr("CPU utilization history"), {{tr("Overall CPU"), "%"}}, 100, true);
     total_->setKeys({"cpu/total"});
     overview->addWidget(total_, 1);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
-    meterCard->addStretch(1);
     meterCard->addWidget(total_->meterWidget());
-    meterCard->addStretch(1);
     meterCard->addWidget(summary_);
+    meterCard->addStretch(1);
     selection_ = label(tr("Choose a logical CPU to expand its history"));
     threads->addWidget(selection_);
     cores_ = new QGridLayout;
@@ -280,7 +280,7 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
         const auto mix = [intensity](int low, int high) { return qRound(low + (high - low) * intensity); };
         const QColor fill(mix(base.red(), accent.red()), mix(base.green(), accent.green()), mix(base.blue(), accent.blue()));
         const auto style = QStringLiteral(
-            "QToolButton#coreUsageCell { background: %1; border: 1px solid %2; border-radius: 6px; padding: 8px; font-size: 14px; }"
+            "QToolButton#coreUsageCell { background: %1; border: 1px solid %2; border-radius: 6px; padding: 5px; font-size: 13px; }"
             "QToolButton#coreUsageCell:hover, QToolButton#coreUsageCell:checked { border-color: %3; }"
             "QToolButton#coreUsageCell:focus { border-color: %4; }")
             .arg(fill.name(), palette.color(QPalette::Mid).name(), accent.name(), palette.color(QPalette::Text).name());
@@ -321,17 +321,8 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
 void CpuPage::resizeEvent(QResizeEvent *event)
 {
     MonitorPage::resizeEvent(event);
-    const bool wide = viewport()->width() >= 740;
-    if (cpuPanels_ && wide != wideCpuPanels_) {
-        wideCpuPanels_ = wide;
-        cpuPanels_->removeWidget(coresPanel_);
-        cpuPanels_->addWidget(coresPanel_, wide ? 0 : 1, wide ? 1 : 0);
-        cpuPanels_->setColumnStretch(0, wide ? 2 : 1);
-        cpuPanels_->setColumnStretch(1, wide ? 5 : 0);
-        cpuPanels_->setRowStretch(1, wide ? 0 : 1);
-    }
     const int available = viewport()->width() - 90;
-    const int columns = qBound(2, (wide ? available * 5 / 7 : available) / 135, 6);
+    const int columns = qBound(2, available * 5 / 7 / 135, 6);
     if (cores_ && columns_ != columns)
         placeCpus(columns);
 }

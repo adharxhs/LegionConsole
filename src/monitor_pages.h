@@ -48,7 +48,6 @@ private:
     QGridLayout *cores_ = nullptr;
     QGridLayout *cpuPanels_ = nullptr;
     QWidget *coresPanel_ = nullptr;
-    bool wideCpuPanels_ = false;
     std::map<unsigned, QToolButton *> buttons_;
     std::optional<unsigned> selected_;
     int columns_ = 3;

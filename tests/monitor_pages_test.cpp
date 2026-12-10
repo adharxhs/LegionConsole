@@ -52,6 +52,26 @@ void capture(QWidget &window, const QString &name)
 class MonitorPagesTest : public QObject {
     Q_OBJECT
 
+    static void verifyCpuLayout(CpuPage &cpu)
+    {
+        const auto *coreCell = cpu.findChild<QToolButton *>("coreUsageCell");
+        const auto *overall = cpu.findChild<QWidget *>("utilizationDial");
+        const auto *historyPlot = cpu.findChild<QWidget *>("livePlot");
+        QVERIFY(coreCell && overall && historyPlot);
+        const auto *meterPanel = overall->parentWidget();
+        const auto *corePanel = coreCell->parentWidget();
+        const auto *historyPanel = historyPlot->parentWidget()->parentWidget();
+        const auto meterTop = meterPanel->mapTo(&cpu, QPoint{});
+        const auto coreTop = corePanel->mapTo(&cpu, QPoint{});
+        const auto historyTop = historyPanel->mapTo(&cpu, QPoint{});
+        QCOMPARE(coreTop.y(), meterTop.y());
+        QCOMPARE(corePanel->height(), meterPanel->height());
+        QVERIFY(coreTop.x() >= meterTop.x() + meterPanel->width());
+        QCOMPARE(historyTop.x(), meterTop.x());
+        QVERIFY(historyTop.y() >= coreTop.y() + corePanel->height());
+        QCOMPARE(historyPanel->width(), coreTop.x() - meterTop.x() + corePanel->width());
+    }
+
 private slots:
     void switchesAccentAndDefaultsToLime()
     {
@@ -211,6 +231,8 @@ private slots:
             QTRY_VERIFY2(page->isVisible(), qPrintable(pages[i].second));
             if (auto *area = qobject_cast<QScrollArea *>(page))
                 QVERIFY2(area->horizontalScrollBar()->maximum() == 0, qPrintable(pages[i].second));
+            if (page == cpu)
+                verifyCpuLayout(*cpu);
             capture(window, QStringLiteral("%1-narrow-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
         }
         window.showMaximized();
@@ -228,30 +250,8 @@ private slots:
                 QVERIFY(value->geometry().center().y() > dial->height() / 2);
                 QVERIFY(value->fontMetrics().horizontalAdvance(value->text()) <= value->width());
             }
-            if (pages[i].first == cpu) {
-                const auto *coreCell = cpu->findChild<QToolButton *>("coreUsageCell");
-                const auto *overall = cpu->findChild<QWidget *>("utilizationDial");
-                const auto *historyPlot = cpu->findChild<QWidget *>("livePlot");
-                QVERIFY(coreCell && overall && historyPlot);
-                const auto *meterPanel = overall->parentWidget();
-                const auto *corePanel = coreCell->parentWidget();
-                const auto *historyPanel = historyPlot->parentWidget()->parentWidget();
-                const auto meterTop = meterPanel->mapTo(cpu, QPoint{});
-                const auto coreTop = corePanel->mapTo(cpu, QPoint{});
-                const auto historyTop = historyPanel->mapTo(cpu, QPoint{});
-                QCOMPARE(historyTop.x(), meterTop.x());
-                QVERIFY(historyTop.y() >= coreTop.y() + corePanel->height());
-                QVERIFY(historyTop.y() >= meterTop.y() + meterPanel->height());
-                if (cpu->viewport()->width() >= 740) {
-                    QCOMPARE(coreTop.y(), meterTop.y());
-                    QCOMPARE(corePanel->height(), meterPanel->height());
-                    QVERIFY(coreTop.x() > meterTop.x());
-                    QCOMPARE(historyPanel->width(), coreTop.x() - meterTop.x() + corePanel->width());
-                } else {
-                    QCOMPARE(coreTop.x(), meterTop.x());
-                    QVERIFY(coreTop.y() >= meterTop.y() + meterPanel->height());
-                }
-            }
+            if (pages[i].first == cpu)
+                verifyCpuLayout(*cpu);
             capture(window, QStringLiteral("%1-max-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
         }
         window.showNormal();
@@ -272,7 +272,9 @@ private slots:
         QVERIFY(core);
         core->click();
         QVERIFY(labelContaining(*cpu, "CPU 0 history"));
-        QVERIFY(cpu->findChild<QWidget *>("livePlot"));
+        const auto cpuPlots = cpu->findChildren<QWidget *>("livePlot");
+        QCOMPARE(cpuPlots.size(), 2);
+        capture(*cpuPlots.back(), QStringLiteral("Selected-CPU-axes"));
     }
 
     void checksHealthOnlyOnRequestForTheSelectedDrive()
@@ -371,7 +373,10 @@ private slots:
         LiveHistory history;
         ProcessPage page(history, true);
         page.resize(760, 700);
-        page.updateReadings(legion::simulateSystem(7, legion::Scenario::Normal));
+        const auto sample = legion::simulateSystem(7, legion::Scenario::Normal);
+        const auto snapshot = legion::simulate(7, legion::Scenario::Normal);
+        recordMonitorHistory(history, QDateTime::currentMSecsSinceEpoch(), snapshot, {}, sample);
+        page.updateReadings(sample);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));
         auto *tree = page.findChild<QTreeWidget *>();
@@ -382,6 +387,10 @@ private slots:
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, cell);
         QCOMPARE(tree->selectedItems().value(0), item);
         QVERIFY(terminate->isEnabled());
+        const auto plots = page.findChildren<QWidget *>("livePlot");
+        QCOMPARE(plots.size(), 2);
+        capture(*plots[0], QStringLiteral("Process-CPU-axes"));
+        capture(*plots[1], QStringLiteral("Process-RAM-axes"));
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, cell);
         QVERIFY(tree->selectedItems().isEmpty());
         QVERIFY(!terminate->isEnabled());
