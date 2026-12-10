@@ -99,6 +99,39 @@ private slots:
         QCOMPARE(target->value(), 1500);
     }
 
+    void showsOneHotEndpointAndEditableSharedSlidersOnLiveLoq()
+    {
+        if (!qEnvironmentVariableIsSet("LEGION_FAN_EDITOR_TEST_LIVE"))
+            QSKIP("Live fan editor check is opt-in");
+        QCOMPARE(legion::fanCurveCapability(), "available");
+        FanPage page(false);
+        page.updateContext("custom", "available");
+        page.resize(960, 720);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *points = page.findChild<QComboBox *>("fanCurvePoint");
+        auto *target = page.findChild<QSpinBox *>("fanTargetRpm");
+        QVERIFY(points && target);
+        QTRY_COMPARE_WITH_TIMEOUT(points->count(), 8, 8000);
+        QVERIFY(points->itemText(7).contains("108"));
+        const auto sliders = page.findChildren<QSlider *>();
+        QList<QSlider *> visible;
+        for (auto *slider : sliders) {
+            if (slider->isVisible())
+                visible.append(slider);
+        }
+        QCOMPARE(visible.size(), 8);
+        QVERIFY(!visible.front()->isEnabled());
+        QVERIFY(!visible.back()->isEnabled());
+        for (int i = 1; i < 7; ++i)
+            QVERIFY(visible[i]->isEnabled());
+        visible[3]->setValue(41);
+        QCOMPARE(target->value(), 4100);
+        QCOMPARE(target->maximum(), 4200);
+        QCOMPARE(visible[5]->value(), 41);
+        QCOMPARE(visible.back()->value(), 42);
+    }
+
     void showsFanHistoryAndRevealsEditorOnlyInCustomMode()
     {
         FanPage page(true);

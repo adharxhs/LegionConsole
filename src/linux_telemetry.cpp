@@ -1,4 +1,5 @@
 #include "linux_telemetry.h"
+#include "fan_curve.h"
 
 #include <algorithm>
 #include <array>
@@ -134,7 +135,6 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
             const auto dmi = root_ / "sys/class/dmi/id";
             const bool verifiedLoq = indicators && read<std::string>(dmi / "product_name") == "83JC"
                 && read<std::string>(dmi / "bios_version") == "PQCN26WW";
-            constexpr std::array loqStockCeilings{4200, 4500};
             for (std::size_t i = 0; i < fans.size(); ++i) {
                 const auto input = device / ("fan" + std::to_string(i + 1) + "_input");
                 std::error_code error;
@@ -147,9 +147,9 @@ Snapshot LinuxTelemetry::sample(Indicators *indicators)
                     // 10,000 is the Legion driver's PWM conversion scale on older firmware backends.
                     if (max && *max > 0 && *max != 10000)
                         indicators->fanMax[i] = *max;
-                    else if (verifiedLoq && i < loqStockCeilings.size() && max == 10000)
+                    else if (verifiedLoq && i < loqStockFanCeilings.size() && max == 10000)
                         // Use the measured stock curve ceilings even when Custom mirrors the RPM targets.
-                        indicators->fanMax[i] = loqStockCeilings[i];
+                        indicators->fanMax[i] = loqStockFanCeilings[i];
                 }
             }
             if (indicators) {

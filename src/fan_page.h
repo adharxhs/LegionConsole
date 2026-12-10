@@ -43,6 +43,7 @@ private:
     void updateDraft();
     void rebuildFaders();
     void syncFaders();
+    std::optional<std::pair<int, int>> targetRange(int point, int fan) const;
     void confirmTarget();
     void applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced);
     void reapplySavedCurve();

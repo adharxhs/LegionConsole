@@ -278,6 +278,29 @@ std::string_view setFanTargets(const std::vector<FanTarget> &targets, const Path
     return "confirmed";
 }
 
+void setSharedDraftRpm(std::vector<FanCurvePoint> &points, int point, int rpm)
+{
+    if (points.empty() || !points.front().rpm[0])
+        return;
+    const int maximum = loqStockFanCeilings[0];
+    const auto hottest = points.back().upper[0];
+    const auto last = std::ranges::find_if(points, [hottest](const auto &step) { return step.upper[0] == hottest; });
+    const auto terminal = std::distance(points.begin(), last);
+    if (point > 0 && point < terminal && rpm >= *points.front().rpm[0] && rpm <= maximum && rpm % 100 == 0) {
+        for (int i = 1; i < point; ++i)
+            if (points[i].rpm[0] && *points[i].rpm[0] > rpm)
+                points[i].rpm[0] = rpm;
+        points[point].rpm[0] = rpm;
+        for (auto i = point + 1; i < terminal; ++i)
+            if (points[i].rpm[0] && *points[i].rpm[0] < rpm)
+                points[i].rpm[0] = rpm;
+    }
+    for (auto it = last; it != points.end(); ++it)
+        it->rpm[0] = maximum;
+    for (std::size_t i = 0; i < points.size(); ++i)
+        points[i].rpm[1] = points[i].rpm[0];
+}
+
 std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points, int first)
 {
     if (points.size() < 3 || first < 45 || !points.back().upper[0] ||
@@ -333,6 +356,14 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
             }
         }
     }
+    const int sharedMaximum = loqStockFanCeilings[0];
+    const int sharedMaxPwm = sharedMaximum * 255 / verifiedRpmScale;
+    if (spaced && (!fanTargetRange(before, 1, 0) || !before.back().pwm[0] ||
+                   *before.back().pwm[0] > sharedMaxPwm))
+        return "invalid-target";
+    if (spaced)
+        expected.back().pwm[0] = sharedMaxPwm;
+    int previous = before.front().rpm[0].value_or(0);
     std::vector<FanTarget> edits;
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const auto &target = targets[i];
@@ -343,30 +374,26 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
             return "curve-changed";
         if (target.rpm < 0 || target.rpm > verifiedRpmScale || target.rpm % 100 != 0)
             return "invalid-target";
-        expected[point].pwm[0] = target.rpm * 255 / verifiedRpmScale;
+        auto edit = target;
+        if (spaced) {
+            if (expected[point].upper[0] == expected.back().upper[0])
+                edit.rpm = sharedMaximum;
+            if (edit.rpm < previous || edit.rpm > sharedMaximum)
+                return "invalid-target";
+            previous = edit.rpm;
+        }
+        expected[point].pwm[0] = edit.rpm * 255 / verifiedRpmScale;
         if (expected[point].pwm[0] != before[point].pwm[0])
-            edits.push_back(target);
+            edits.push_back(edit);
     }
-    if (!edits.empty()) {
-        const auto result = setFanTargets(edits, root);
-        if (result != "confirmed")
-            return result;
-    }
-    if (changeTemperature && !spaced) {
-        expected.front().upper[0] = temperature;
-        expected.front().upper[1] = temperature;
-    }
-    bool wrote = !edits.empty();
-    const auto setTemperature = [&](std::size_t point, int sensor, bool lower) -> bool {
-        const int from = (lower ? before[point].lower[sensor] : before[point].upper[sensor]).value_or(-1);
-        const int to = (lower ? expected[point].lower[sensor] : expected[point].upper[sensor]).value_or(-1);
+    bool wrote = false;
+    const auto writeSetting = [&](const Path &attribute, int from, int to, int limit) -> bool {
         if (from == to)
             return true;
         if (fanCurveCapability(root) != "available" || verifiedFanDevice(root) != device)
             return false;
-        const auto attribute = device / (pointPrefix(sensor, int(point)) + (lower ? "_temp_hyst" : "_temp"));
         // The controller may already have copied the CPU setting to the GPU field.
-        const auto current = readBounded(attribute, 0, 127);
+        const auto current = readBounded(attribute, 0, limit);
         if (current == to)
             return true;
         if (current != from)
@@ -382,13 +409,36 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         if (written != static_cast<ssize_t>(value.size()))
             return false;
         for (int attempt = 0; attempt < 8; ++attempt) {
-            if (readBounded(attribute, 0, 127) == to)
+            if (readBounded(attribute, 0, limit) == to)
                 return true;
             if (root != "/")
                 break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         return false;
+    };
+    // Raise the hottest target to the verified shared maximum before editing cooler points.
+    if (spaced && !writeSetting(device / (pointPrefix(0, int(before.size() - 1)) + "_pwm"),
+                                *before.back().pwm[0], sharedMaxPwm, 255))
+        return wrote ? "partial-application" : "write-rejected";
+    if (!edits.empty()) {
+        const auto result = setFanTargets(edits, root);
+        if (result != "confirmed")
+            return wrote ? "partial-application" : result;
+        wrote = true;
+    }
+    if (changeTemperature && !spaced) {
+        expected.front().upper[0] = temperature;
+        expected.front().upper[1] = temperature;
+    }
+    const auto setTemperature = [&](std::size_t point, int sensor, bool lower) {
+        const auto from = lower ? before[point].lower[sensor] : before[point].upper[sensor];
+        const auto to = lower ? expected[point].lower[sensor] : expected[point].upper[sensor];
+        if (from == to)
+            return true;
+        return from && to && writeSetting(device / (pointPrefix(sensor, int(point)) +
+                                                       (lower ? "_temp_hyst" : "_temp")),
+                                           *from, *to, 127);
     };
     if (spaced) {
         // Lower the falling limits first, then lower rising limits cool to hot.

@@ -365,13 +365,7 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     actions->addStretch();
     pointLayout->addLayout(actions);
     connect(discard_, &QPushButton::clicked, this, [this] {
-        draftCurve_ = curve_;
-        spacedDraft_ = false;
-        if (!curve_.empty() && curve_.front().upper[0]) {
-            const QSignalBlocker block(firstTemperature_);
-            firstTemperature_->setValue(*curve_.front().upper[0]);
-        }
-        showPoint();
+        showCurve({curve_, capability_});
     });
     auto *more = new QPushButton(tr("Step details"));
     more->setCheckable(true);
@@ -535,13 +529,13 @@ void FanPage::showCurve(Reading reading)
         firstTemperature_->setValue(spacedDraft_ ? proposed : current);
     }
     ceilings_ = legion::fanCurveCeilings(curve_);
-    const int top = ceilings_[0] && ceilings_[1] ? std::max(*ceilings_[0], *ceilings_[1])
-                                                 : ceilings_[0].value_or(0);
+    const int top = spacedDraft_ ? legion::loqStockFanCeilings[0]
+        : std::max(ceilings_[0].value_or(0), ceilings_[1].value_or(0));
     const auto scale = top > 0 ? tr("RPM") : tr("PWM duty (%)");
     const auto source = simulated_ ? tr("Simulated curve") : tr("Hardware curve");
     const auto hint = capability_ == "available"
         ? (simulated_ ? tr("Drag the curve or adjust a slider. Save when both fans are ready.")
-                      : tr("One shared curve controls both fans. Save to apply it and use it on future Custom-mode entries."))
+                      : tr("One shared curve controls both fans. Changing an RPM target can move neighboring steps to keep the curve ordered."))
         : fanMessage(capability_);
     QString status = curve_.empty() ? tr("The driver did not report an active fan curve.")
         : tr("%1 · %2 by CPU temperature step · Fan 1 solid · Fan 2 dashed").arg(source, scale);
@@ -600,17 +594,30 @@ void FanPage::rebuildFaders()
     }
 }
 
+std::optional<std::pair<int, int>> FanPage::targetRange(int point, int fan) const
+{
+    if (!spacedDraft_)
+        return legion::fanTargetRange(draftCurve_, point, fan);
+    if (point <= 0 || std::size_t(point) >= draftCurve_.size() ||
+        draftCurve_[point].upper[0] == draftCurve_.back().upper[0] ||
+        !draftCurve_.front().rpm[0] || !draftCurve_[point].rpm[0])
+        return {};
+    return std::pair{*draftCurve_.front().rpm[0], legion::loqStockFanCeilings[0]};
+}
+
 void FanPage::syncFaders()
 {
     const int fan = fans_->currentIndex();
     for (int i = 0; i < int(faders_.size()); ++i) {
-        const auto range = legion::fanTargetRange(draftCurve_, i, fan);
+        const auto range = targetRange(i, fan);
         const auto rpm = draftCurve_[i].rpm[fan];
         const auto display = i == points_->currentIndex() && rpm ? target_->value() : rpm.value_or(0);
         const QSignalBlocker block(faders_[i]);
-        faders_[i]->setRange(0, ceilings_[fan].value_or(0) / 100);
+        const int ceiling = spacedDraft_ ? legion::loqStockFanCeilings[0] : ceilings_[fan].value_or(0);
+        faders_[i]->setRange(0, ceiling / 100);
         faders_[i]->setValue(display / 100);
-        faders_[i]->setEnabled(capability_ == "available" && !writing_ && range && range->first < range->second);
+        faders_[i]->setEnabled(profile_ == "custom" && capability_ == "available" && !writing_ &&
+                              range && range->first < range->second);
         targets_[i]->setText(rpm ? tr("%1 RPM").arg(display) : tr("—"));
         faders_[i]->setToolTip(range ? tr("%1–%2 RPM").arg(range->first).arg(range->second) : tr("Fixed target"));
     }
@@ -621,7 +628,7 @@ void FanPage::showPoint()
     const int index = points_->currentIndex();
     const int selectedFan = fans_->currentIndex();
     const bool editable = profile_ == "custom" && capability_ == "available" && !writing_;
-    const auto range = legion::fanTargetRange(draftCurve_, index, selectedFan);
+    const auto range = targetRange(index, selectedFan);
     const bool active = editable && range && range->first < range->second;
     fans_->setEnabled(editable);
     points_->setEnabled(!writing_);
@@ -664,24 +671,68 @@ void FanPage::updateDraft()
         return;
     const int rpm = target_->value();
     const bool valid = rpm % 100 == 0;
-    if (target_->isEnabled() && valid)
-        draftCurve_[point].rpm[fan] = rpm;
-    syncFaders();
     const auto temperatures = spacedDraft_
         ? legion::sharedFanTemperatures(curve_, firstTemperature_->value()) : std::vector<int>{};
-    bool changed = false;
-    for (std::size_t i = 0; i < curve_.size(); ++i) {
-        const int temperature = temperatures.empty() ? *curve_[i].upper[0] : temperatures[i];
-        draftCurve_[i].upper[0] = temperature;
-        temperatureLabels_[i]->setText(tr("%1 °C").arg(temperature));
-        points_->setItemText(int(i), tr("Step %1 · %2 °C").arg(i + 1).arg(temperature));
-        changed |= curve_[i].upper[0] != draftCurve_[i].upper[0] || curve_[i].rpm != draftCurve_[i].rpm;
+    for (std::size_t i = 0; i < draftCurve_.size(); ++i)
+        draftCurve_[i].upper[0] = temperatures.empty() ? curve_[i].upper[0] : std::optional{temperatures[i]};
+
+    if (!temperatures.empty()) {
+        legion::setSharedDraftRpm(draftCurve_, target_->isEnabled() && valid ? point : -1, rpm);
+    } else if (!spacedDraft_ && target_->isEnabled() && valid) {
+        draftCurve_[point].rpm[fan] = rpm;
     }
+
+    int visible = int(curve_.size());
+    if (spacedDraft_) {
+        const auto maximum = draftCurve_.back().upper[0];
+        const auto firstMaximum = std::ranges::find_if(draftCurve_, [maximum](const auto &step) {
+            return step.upper[0] == maximum;
+        });
+        visible = int(std::distance(draftCurve_.begin(), firstMaximum)) + 1;
+    }
+    const int selected = std::min(point, visible - 1);
+    {
+        const QSignalBlocker block(points_);
+        while (points_->count() > visible)
+            points_->removeItem(points_->count() - 1);
+        while (points_->count() < visible)
+            points_->addItem(QString());
+        points_->setCurrentIndex(selected);
+        for (int i = 0; i < int(draftCurve_.size()); ++i) {
+            faders_[i]->parentWidget()->setVisible(i < visible);
+            const int temperature = *draftCurve_[i].upper[0];
+            temperatureLabels_[i]->setText(tr("%1 °C").arg(temperature));
+            if (i < visible)
+                points_->setItemText(i, tr("Step %1 · %2 °C").arg(i + 1).arg(temperature));
+        }
+    }
+    if (selected != point) {
+        showPoint();
+        return;
+    }
+    if (spacedDraft_) {
+        const auto range = targetRange(selected, fan);
+        target_->setEnabled(capability_ == "available" && !writing_ && range && range->first < range->second);
+        const QSignalBlocker block(target_);
+        if (const auto speed = draftCurve_[selected].rpm[fan]) {
+            if (range)
+                target_->setRange(range->first, range->second);
+            else
+                target_->setRange(*speed, *speed);
+            if (valid || !range)
+                target_->setValue(*speed);
+        }
+    }
+    syncFaders();
+    bool changed = false;
+    for (std::size_t i = 0; i < curve_.size(); ++i)
+        changed |= curve_[i].upper[0] != draftCurve_[i].upper[0] || curve_[i].rpm[0] != draftCurve_[i].rpm[0]
+            || (!spacedDraft_ && curve_[i].rpm[1] != draftCurve_[i].rpm[1]);
     const bool unsaved = !simulated_ && settings_ && !settings_->contains("fans/customTemperature");
     review_->setEnabled((changed || unsaved) && valid && (!spacedDraft_ || !temperatures.empty()) &&
                         capability_ == "available" && !writing_);
     discard_->setEnabled(changed && !writing_);
-    preview_->previewCurve(draftCurve_);
+    preview_->previewCurve({draftCurve_.begin(), draftCurve_.begin() + visible});
     preview_->setSelection(point, fan, std::nullopt);
 }
 

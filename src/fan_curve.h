@@ -16,6 +16,8 @@ struct FanCurvePoint {
     std::array<std::optional<int>, 2> rpm{};
 };
 
+inline constexpr std::array loqStockFanCeilings{4200, 4500};
+
 struct FanTarget {
     int point;
     int fan;
@@ -27,6 +29,7 @@ struct FanTarget {
 std::optional<std::pair<int, int>> fanTargetRange(const std::vector<FanCurvePoint> &points, int point, int fan);
 std::string_view fanCurveCapability(const std::filesystem::path &root = "/");
 std::string_view setFanTargets(const std::vector<FanTarget> &targets, const std::filesystem::path &root = "/");
+void setSharedDraftRpm(std::vector<FanCurvePoint> &points, int point, int rpm);
 std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points, int first);
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
                                    const std::vector<FanTarget> &targets,

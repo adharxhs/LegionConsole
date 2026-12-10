@@ -192,6 +192,28 @@ private slots:
         QCOMPARE(indicators.fanMax[1], std::optional(4500.0));
     }
 
+    void adjustsSharedSlidersAcrossEqualRpmTargets()
+    {
+        std::vector<legion::FanCurvePoint> curve;
+        for (int temperature : {45, 50, 60, 70, 80, 90, 100, 108, 108, 108}) {
+            legion::FanCurvePoint point;
+            point.upper[0] = temperature;
+            point.rpm = {temperature == 45 ? 1400 : 3400, 3700};
+            curve.push_back(point);
+        }
+        legion::setSharedDraftRpm(curve, 3, 4100);
+        QCOMPARE(curve[0].rpm[0], std::optional(1400));
+        QCOMPARE(curve[2].rpm[0], std::optional(3400));
+        QCOMPARE(curve[3].rpm[0], std::optional(4100));
+        QCOMPARE(curve[6].rpm[1], std::optional(4100));
+        QCOMPARE(curve[7].rpm[0], std::optional(4200));
+        QCOMPARE(curve.back().rpm[0], std::optional(4200));
+        legion::setSharedDraftRpm(curve, 5, 2400);
+        QCOMPARE(curve[1].rpm[0], std::optional(2400));
+        QCOMPARE(curve[5].rpm[1], std::optional(2400));
+        QCOMPARE(curve[6].rpm[0], std::optional(4100));
+    }
+
     void writesOnlyTheSelectedFanTargetUnderVerifiedConditions()
     {
         QTemporaryDir root;
@@ -284,6 +306,18 @@ private slots:
             QVERIFY(*spaced[point].lower[0] < *spaced[point].upper[0]);
         }
         QCOMPARE(spaced[1].lower[0], std::optional(45));
+        for (int point = 1; point <= int(spaced.size()); ++point) {
+            set(hwmon + QString("pwm1_auto_point%1_pwm").arg(point), "86\n");
+        }
+        std::vector<legion::FanTarget> raiseTargets;
+        for (int point = 1; point < 9; ++point)
+            raiseTargets.push_back({point, 0, 86, expected[point], 4200});
+        // Fan 2 fixture files cannot mirror this write, so seed the expected shared values.
+        set(hwmon + "pwm2_auto_point1_pwm", "86\n");
+        QCOMPARE(legion::setSharedFanCurve(45, 45, raiseTargets, path, true), "confirmed");
+        const auto raised = legion::readFanCurve(path);
+        QCOMPARE(raised[1].rpm[0], std::optional(4200));
+        QCOMPARE(raised.back().rpm[0], std::optional(4200));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");
