@@ -33,7 +33,8 @@ void setSharedDraftRpm(std::vector<FanCurvePoint> &points, int point, int rpm);
 std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points, int first);
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
                                    const std::vector<FanTarget> &targets,
-                                   const std::filesystem::path &root = "/", bool spaced = false);
+                                   const std::filesystem::path &root = "/", bool spaced = false,
+                                   std::optional<FanTarget> firstTarget = {});
 std::string_view setFanTarget(const FanTarget &target, const std::filesystem::path &root = "/");
 
 std::array<std::optional<int>, 2> fanCurveCeilings(const std::vector<FanCurvePoint> &points);

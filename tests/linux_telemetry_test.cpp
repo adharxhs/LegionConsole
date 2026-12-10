@@ -212,6 +212,13 @@ private slots:
         QCOMPARE(curve[1].rpm[0], std::optional(2400));
         QCOMPARE(curve[5].rpm[1], std::optional(2400));
         QCOMPARE(curve[6].rpm[0], std::optional(4100));
+        legion::setSharedDraftRpm(curve, 0, 2500);
+        QCOMPARE(curve[0].rpm[0], std::optional(2500));
+        QCOMPARE(curve[0].rpm[1], std::optional(2500));
+        QCOMPARE(curve[1].rpm[0], std::optional(2500));
+        legion::setSharedDraftRpm(curve, 1, 2000);
+        QCOMPARE(curve[0].rpm[0], std::optional(2000));
+        QCOMPARE(curve.back().rpm[0], std::optional(4200));
     }
 
     void writesOnlyTheSelectedFanTargetUnderVerifiedConditions()
@@ -318,6 +325,16 @@ private slots:
         const auto raised = legion::readFanCurve(path);
         QCOMPARE(raised[1].rpm[0], std::optional(4200));
         QCOMPARE(raised.back().rpm[0], std::optional(4200));
+        for (auto &entry : raiseTargets)
+            entry.expectedPwm = 107;
+        QCOMPARE(legion::setSharedFanCurve(45, 45, raiseTargets, path, true,
+                     legion::FanTarget{0, 0, 85, 45, 2000}), "curve-changed");
+        set(hwmon + "pwm2_auto_point1_pwm", "51\n");
+        QCOMPARE(legion::setSharedFanCurve(45, 45, raiseTargets, path, true,
+                     legion::FanTarget{0, 0, 86, 45, 2000}), "confirmed");
+        const auto firstEdited = legion::readFanCurve(path);
+        QCOMPARE(firstEdited[0].rpm[0], std::optional(2000));
+        QCOMPARE(firstEdited[0].rpm[1], std::optional(2000));
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");

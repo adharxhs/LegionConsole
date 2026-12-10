@@ -286,8 +286,8 @@ void setSharedDraftRpm(std::vector<FanCurvePoint> &points, int point, int rpm)
     const auto hottest = points.back().upper[0];
     const auto last = std::ranges::find_if(points, [hottest](const auto &step) { return step.upper[0] == hottest; });
     const auto terminal = std::distance(points.begin(), last);
-    if (point > 0 && point < terminal && rpm >= *points.front().rpm[0] && rpm <= maximum && rpm % 100 == 0) {
-        for (int i = 1; i < point; ++i)
+    if (point >= 0 && point < terminal && rpm >= 0 && rpm <= maximum && rpm % 100 == 0) {
+        for (int i = 0; i < point; ++i)
             if (points[i].rpm[0] && *points[i].rpm[0] > rpm)
                 points[i].rpm[0] = rpm;
         points[point].rpm[0] = rpm;
@@ -320,7 +320,8 @@ std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points,
 }
 
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
-                                   const std::vector<FanTarget> &targets, const Path &root, bool spaced)
+                                   const std::vector<FanTarget> &targets, const Path &root, bool spaced,
+                                   std::optional<FanTarget> firstTarget)
 {
     const auto capability = fanCurveCapability(root);
     if (capability != "available")
@@ -364,6 +365,16 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
     if (spaced)
         expected.back().pwm[0] = sharedMaxPwm;
     int previous = before.front().rpm[0].value_or(0);
+    if (firstTarget) {
+        if (!spaced || firstTarget->point != 0 || firstTarget->fan != 0 ||
+            firstTarget->rpm < 0 || firstTarget->rpm > sharedMaximum || firstTarget->rpm % 100 != 0)
+            return "invalid-target";
+        if (before.front().pwm[0] != firstTarget->expectedPwm ||
+            before.front().upper[0] != firstTarget->expectedTemperature)
+            return "curve-changed";
+        previous = firstTarget->rpm;
+        expected.front().pwm[0] = previous * 255 / verifiedRpmScale;
+    }
     std::vector<FanTarget> edits;
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const auto &target = targets[i];
@@ -421,12 +432,21 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
     if (spaced && !writeSetting(device / (pointPrefix(0, int(before.size() - 1)) + "_pwm"),
                                 *before.back().pwm[0], sharedMaxPwm, 255))
         return wrote ? "partial-application" : "write-rejected";
+    const auto setFirstTarget = [&] {
+        return writeSetting(device / (pointPrefix(0, 0) + "_pwm"),
+                            firstTarget->expectedPwm, *expected.front().pwm[0], 255);
+    };
+    const bool lowerFirst = firstTarget && *expected.front().pwm[0] < firstTarget->expectedPwm;
+    if (lowerFirst && !setFirstTarget())
+        return wrote ? "partial-application" : "write-rejected";
     if (!edits.empty()) {
         const auto result = setFanTargets(edits, root);
         if (result != "confirmed")
             return wrote ? "partial-application" : result;
         wrote = true;
     }
+    if (firstTarget && !lowerFirst && !setFirstTarget())
+        return wrote ? "partial-application" : "write-rejected";
     if (changeTemperature && !spaced) {
         expected.front().upper[0] = temperature;
         expected.front().upper[1] = temperature;

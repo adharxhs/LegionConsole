@@ -121,10 +121,13 @@ private slots:
                 visible.append(slider);
         }
         QCOMPARE(visible.size(), 8);
-        QVERIFY(!visible.front()->isEnabled());
         QVERIFY(!visible.back()->isEnabled());
-        for (int i = 1; i < 7; ++i)
+        for (int i = 0; i < 7; ++i)
             QVERIFY(visible[i]->isEnabled());
+        QVERIFY(points->itemText(0).contains("45"));
+        const int newTarget = visible.front()->value() == 20 ? 21 : 20;
+        visible.front()->setValue(newTarget);
+        QCOMPARE(target->value(), newTarget * 100);
         visible[3]->setValue(41);
         QCOMPARE(target->value(), 4100);
         QCOMPARE(target->maximum(), 4200);

@@ -598,11 +598,11 @@ std::optional<std::pair<int, int>> FanPage::targetRange(int point, int fan) cons
 {
     if (!spacedDraft_)
         return legion::fanTargetRange(draftCurve_, point, fan);
-    if (point <= 0 || std::size_t(point) >= draftCurve_.size() ||
+    if (point < 0 || std::size_t(point) >= draftCurve_.size() ||
         draftCurve_[point].upper[0] == draftCurve_.back().upper[0] ||
         !draftCurve_.front().rpm[0] || !draftCurve_[point].rpm[0])
         return {};
-    return std::pair{*draftCurve_.front().rpm[0], legion::loqStockFanCeilings[0]};
+    return std::pair{0, legion::loqStockFanCeilings[0]};
 }
 
 void FanPage::syncFaders()
@@ -748,7 +748,8 @@ void FanPage::confirmTarget()
                 tr("Apply this curve to both fans and reapply it whenever Custom mode becomes active?"),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes
                 && review_->isEnabled())
-            applySharedCurve(firstTemperature_->value(), speeds, true, spacedDraft_);
+            applySharedCurve(firstTemperature_->value(), speeds, true, spacedDraft_,
+                             spacedDraft_ ? draftCurve_.front().rpm[0] : std::nullopt);
         return;
     }
     QList<int> fields;
@@ -785,13 +786,17 @@ void FanPage::reapplySavedCurve()
     QList<int> speeds;
     for (const auto &value : settings_->value("fans/customSpeeds").toList())
         speeds << value.toInt();
+    const auto firstRpm = settings_->contains("fans/customFirstRpm")
+        ? std::optional{settings_->value("fans/customFirstRpm").toInt()} : std::nullopt;
     applySharedCurve(settings_->value("fans/customTemperature").toInt(), speeds, false,
-                     settings_->value("fans/customSpacedSteps", false).toBool());
+                     settings_->value("fans/customSpacedSteps", false).toBool(), firstRpm);
 }
 
-void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced)
+void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced,
+                               std::optional<int> firstRpm)
 {
-    if (curve_.size() < 3 || !curve_.front().upper[0] || speeds.size() != qsizetype(curve_.size() - 2)) {
+    if (curve_.size() < 3 || !curve_.front().upper[0] || (firstRpm && !curve_.front().pwm[0]) ||
+        speeds.size() != qsizetype(curve_.size() - 2)) {
         feedback_->setText(tr("The saved curve does not match the current hardware table."));
         return;
     }
@@ -808,10 +813,15 @@ void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool s
     firstTemperature_->setEnabled(false);
     showPoint();
     feedback_->setText(save ? tr("Applying shared curve…") : tr("Reapplying saved Custom curve…"));
-    auto message = fanCall(spaced ? QStringLiteral("SetSharedFanCurveSpaced") : QStringLiteral("SetSharedFanCurve"));
-    message.setArguments({*curve_.front().upper[0], temperature, QVariant::fromValue(fields)});
+    auto message = fanCall(firstRpm ? QStringLiteral("SetSharedFanCurveWithFirstTarget")
+        : spaced ? QStringLiteral("SetSharedFanCurveSpaced") : QStringLiteral("SetSharedFanCurve"));
+    QVariantList arguments{*curve_.front().upper[0], temperature};
+    if (firstRpm)
+        arguments << *curve_.front().pwm[0] << *firstRpm;
+    arguments << QVariant::fromValue(fields);
+    message.setArguments(arguments);
     auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 30000), this);
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, save, spaced, temperature, savedSpeeds] {
+    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, save, spaced, temperature, savedSpeeds, firstRpm] {
         const QDBusPendingReply<QString> reply = *call;
         call->deleteLater();
         writing_ = false;
@@ -821,6 +831,10 @@ void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool s
             settings_->setValue("fans/customTemperature", temperature);
             settings_->setValue("fans/customSpeeds", savedSpeeds);
             settings_->setValue("fans/customSpacedSteps", spaced);
+            if (firstRpm)
+                settings_->setValue("fans/customFirstRpm", *firstRpm);
+            else
+                settings_->remove("fans/customFirstRpm");
             settings_->sync();
             feedback_->setText(settings_->status() == QSettings::NoError
                 ? tr("Shared curve applied and saved.") : tr("Shared curve applied. Saving to disk failed."));

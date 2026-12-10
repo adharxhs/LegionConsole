@@ -45,7 +45,8 @@ private:
     void syncFaders();
     std::optional<std::pair<int, int>> targetRange(int point, int fan) const;
     void confirmTarget();
-    void applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced);
+    void applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced,
+                          std::optional<int> firstRpm = {});
     void reapplySavedCurve();
 
     bool simulated_;
