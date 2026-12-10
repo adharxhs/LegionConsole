@@ -46,6 +46,10 @@ private:
     QLabel *summary_;
     QLabel *selection_;
     QGridLayout *cores_ = nullptr;
+    QGridLayout *cpuPanels_ = nullptr;
+    QWidget *coresPanel_ = nullptr;
+    QWidget *historyPanel_ = nullptr;
+    bool wideCpuPanels_ = false;
     std::map<unsigned, QToolButton *> buttons_;
     std::optional<unsigned> selected_;
     int columns_ = 3;
@@ -80,7 +84,8 @@ private:
         QWidget *widget;
         QLabel *title;
         QLabel *state;
-        std::array<QLabel *, 5> details;
+        std::array<QLabel *, 4> details;
+        ReadingBar *vram;
         LiveGraph *load;
     };
     const LiveHistory &history_;

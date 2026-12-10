@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -299,25 +300,18 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     plot_ = new LivePlot(*this, minimumCeiling, compact);
     plot_->setAccessibleName(title);
     layout->addWidget(plot_, 1);
-    auto *legend = new QGridLayout;
-    legend->setHorizontalSpacing(6);
-    legend->setVerticalSpacing(3);
-    legend->setColumnStretch(1, 1);
-    for (std::size_t i = 0; i < series_.size(); ++i) {
-        auto *entry = plainLabel({}, "graphLegend");
-        legends_.push_back(entry);
-        legend->addWidget(entry, int(i), 1);
-        if (compact && series_.size() == 1) {
-            entry->hide();
-            continue;
-        }
-        auto *swatch = new QLabel;
-        swatch->setFixedSize(24, 12);
-        swatch->setProperty("seriesIndex", int(i));
-        legend->addWidget(swatch, int(i), 0);
-    }
-    layout->addLayout(legend);
-    updateSwatches();
+    legendScroll_ = new QScrollArea;
+    legendScroll_->setFrameShape(QFrame::NoFrame);
+    legendScroll_->setWidgetResizable(true);
+    legendScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *legendContents = new QWidget;
+    legendLayout_ = new QGridLayout(legendContents);
+    legendLayout_->setContentsMargins(0, 0, 0, 0);
+    legendLayout_->setHorizontalSpacing(6);
+    legendLayout_->setVerticalSpacing(3);
+    legendScroll_->setWidget(legendContents);
+    layout->addWidget(legendScroll_);
+    rebuildLegend();
     time_ = plainLabel({}, "graphInspectionTime");
     time_->setMinimumHeight(time_->fontMetrics().height());
     layout->addWidget(time_);
@@ -340,6 +334,65 @@ void LiveGraph::setKeys(QStringList keys)
     keys_ = std::move(keys);
     hovered_.reset();
     refresh();
+}
+
+void LiveGraph::setSeries(std::vector<Series> series, QStringList keys)
+{
+    series_ = std::move(series);
+    keys_ = std::move(keys);
+    hovered_.reset();
+    rebuildLegend();
+    refresh();
+}
+
+void LiveGraph::rebuildLegend()
+{
+    while (auto *item = legendLayout_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    legendColumns_ = 0;
+    legends_.clear();
+    swatches_.clear();
+    for (std::size_t i = 0; i < series_.size(); ++i) {
+        auto *entry = plainLabel({}, "graphLegend");
+        auto *swatch = new QLabel;
+        swatch->setFixedSize(24, 12);
+        swatch->setProperty("seriesIndex", int(i));
+        legends_.push_back(entry);
+        swatches_.push_back(swatch);
+    }
+    arrangeLegend();
+    updateSwatches();
+}
+
+void LiveGraph::arrangeLegend()
+{
+    const int size = int(legends_.size());
+    const bool visible = size > 0 && !(dial_ && size == 1);
+    legendScroll_->setVisible(visible);
+    const int columns = size <= 4 ? 1 : std::clamp(width() / 150, 1, 5);
+    if (columns == legendColumns_)
+        return;
+    legendColumns_ = columns;
+    for (int column = 0; column < 10; ++column)
+        legendLayout_->setColumnStretch(column, column < columns * 2 && column % 2 == 1 ? 1 : 0);
+    for (int i = 0; i < size; ++i) {
+        const int column = (i % columns) * 2;
+        legendLayout_->removeWidget(swatches_[i]);
+        legendLayout_->removeWidget(legends_[i]);
+        legendLayout_->addWidget(swatches_[i], i / columns, column);
+        legendLayout_->addWidget(legends_[i], i / columns, column + 1);
+    }
+    const int rows = (size + columns - 1) / columns;
+    legendScroll_->setFixedHeight(std::min(76, rows * (fontMetrics().height() + 3) + 3));
+}
+
+void LiveGraph::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (legendLayout_)
+        arrangeLegend();
 }
 
 void LiveGraph::refresh()

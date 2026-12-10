@@ -182,6 +182,16 @@ private slots:
         QVERIFY(ramBar(*overview));
         QVERIFY(ramBar(*memory));
         QCOMPARE(cpu->findChildren<QToolButton *>("coreUsageCell").size(), qsizetype(indicators.cores.size()));
+        QCOMPARE(cpu->findChildren<QLabel *>("graphLegend").size(), qsizetype(indicators.cores.size()) + 2);
+        if (!physical) {
+            const auto bars = gpu->findChildren<QProgressBar *>();
+            const auto reported = std::ranges::count_if(indicators.gpus, [](const auto &device) {
+                return device.vram && device.vram->total > 0;
+            });
+            QCOMPARE(std::ranges::count_if(bars, [gpu](const auto *bar) {
+                return bar->accessibleName() == "VRAM used / total" && bar->isVisibleTo(gpu);
+            }), reported);
+        }
         for (const auto *label : overviewValues) {
             QVERIFY(!label->text().isEmpty());
         }
@@ -198,7 +208,7 @@ private slots:
             navigation->showPage(int(i));
             QCoreApplication::processEvents();
             auto *page = pages[i].first;
-            QVERIFY2(page->isVisible(), qPrintable(pages[i].second));
+            QTRY_VERIFY2(page->isVisible(), qPrintable(pages[i].second));
             if (auto *area = qobject_cast<QScrollArea *>(page))
                 QVERIFY2(area->horizontalScrollBar()->maximum() == 0, qPrintable(pages[i].second));
             capture(window, QStringLiteral("%1-narrow-%2").arg(QString::fromLatin1(QTest::currentDataTag()), pages[i].second));
@@ -338,6 +348,30 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(table->currentItem()->text(1), pid);
         QCOMPARE(table->verticalScrollBar()->value(), position);
+    }
+
+    void deselectsProcessOnSecondClick()
+    {
+        LiveHistory history;
+        ProcessPage page(history, true);
+        page.resize(760, 700);
+        page.updateReadings(legion::simulateSystem(7, legion::Scenario::Normal));
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *tree = page.findChild<QTreeWidget *>();
+        auto *terminate = buttonText(page, "End process");
+        QVERIFY(tree && terminate && !terminate->isEnabled());
+        auto *item = tree->topLevelItem(0);
+        const QPoint cell(65, tree->visualItemRect(item).center().y());
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, cell);
+        QCOMPARE(tree->selectedItems().value(0), item);
+        QVERIFY(terminate->isEnabled());
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, cell);
+        QVERIFY(tree->selectedItems().isEmpty());
+        QVERIFY(!terminate->isEnabled());
+        QVERIFY(labelContaining(page, "Select a process"));
+        for (const auto *plot : page.findChildren<QWidget *>("livePlot"))
+            QVERIFY(!plot->isVisible());
     }
 
     void searchesSortsAndProtectsProcessActions()

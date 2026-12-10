@@ -5,6 +5,7 @@
 #include <QPalette>
 
 #include <array>
+#include <cmath>
 
 inline QPen telemetrySeriesPen(std::size_t index)
 {
@@ -21,7 +22,10 @@ inline QPen telemetrySeriesPen(std::size_t index)
         Style{"#a7d96b", Qt::CustomDashLine}
     };
     const auto &style = styles.at(index % styles.size());
-    QPen pen(index == 0 ? QApplication::palette().highlight().color() : QColor(style.color), 2, style.pattern, Qt::FlatCap);
+    const auto color = index == 0 ? QApplication::palette().highlight().color()
+        : index < styles.size() ? QColor(style.color)
+        : QColor::fromHsvF(std::fmod(index * .61803398875, 1.0), .48, .94);
+    QPen pen(color, 2, style.pattern, Qt::FlatCap);
     if (style.pattern == Qt::CustomDashLine)
         pen.setDashPattern({7, 2, 2, 2});
     return pen;

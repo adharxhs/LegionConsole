@@ -11,6 +11,8 @@
 class QComboBox;
 class MeterDial;
 class QLabel;
+class QGridLayout;
+class QScrollArea;
 
 class LiveHistory {
 public:
@@ -42,15 +44,19 @@ public:
               double minimumCeiling = 0, bool compact = false, bool externalRange = false);
     QWidget *meterWidget() const;
     void setKeys(QStringList keys);
+    void setSeries(std::vector<Series> series, QStringList keys);
     void refresh();
     void setMinimumCeiling(double value);
     void setTimeRangeIndex(int index);
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
 
 private:
+    void rebuildLegend();
+    void arrangeLegend();
     void updateLegend();
     void updateSwatches();
     const LiveHistory &history_;
@@ -60,7 +66,11 @@ private:
     QComboBox *range_;
     QLabel *time_;
     MeterDial *dial_ = nullptr;
+    QScrollArea *legendScroll_ = nullptr;
+    QGridLayout *legendLayout_ = nullptr;
+    int legendColumns_ = 0;
     std::vector<QLabel *> legends_;
+    std::vector<QLabel *> swatches_;
     LivePlot *plot_ = nullptr;
     friend class LivePlot;
 };

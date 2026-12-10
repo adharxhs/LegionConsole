@@ -6,6 +6,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPersistentModelIndex>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalBlocker>
@@ -36,6 +38,37 @@ public:
             return treeWidget()->header()->sortIndicatorOrder() == Qt::AscendingOrder ? left.isValid() : right.isValid();
         return left.toDouble() < right.toDouble();
     }
+};
+
+class ProcessTree final : public QTreeWidget {
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        pressedSelection_ = QPersistentModelIndex{};
+        const auto at = event->position().toPoint();
+        const auto index = indexAt(at);
+        const auto selected = selectedItems();
+        if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+            index.isValid() && visualRect(index).contains(at) && selected.size() == 1 &&
+            index.siblingAtColumn(0) == indexFromItem(selected.front(), 0))
+            pressedSelection_ = index.siblingAtColumn(0);
+        QTreeWidget::mousePressEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        const auto at = event->position().toPoint();
+        const auto index = indexAt(at);
+        const bool toggle = event->button() == Qt::LeftButton && pressedSelection_.isValid()
+            && index.siblingAtColumn(0) == pressedSelection_ && visualRect(index).contains(at);
+        pressedSelection_ = QPersistentModelIndex{};
+        QTreeWidget::mouseReleaseEvent(event);
+        if (toggle)
+            clearSelection();
+    }
+
+private:
+    QPersistentModelIndex pressedSelection_;
 };
 
 void showValue(QTreeWidgetItem &item, int column, legion::Value value, const QString &unit)
@@ -77,7 +110,7 @@ ProcessPage::ProcessPage(const LiveHistory &history, bool simulated) : simulated
     count_->setObjectName("secondary");
     count_->setWordWrap(true);
     body_->insertWidget(1, count_);
-    table_ = new QTreeWidget;
+    table_ = new ProcessTree;
     table_->setAccessibleName(tr("Processes"));
     table_->setColumnCount(ColumnCount);
     table_->setHeaderLabels({tr("Name"), tr("PID"), tr("User"), tr("CPU"), tr("RAM"), tr("Disk I/O"), tr("GPU")});

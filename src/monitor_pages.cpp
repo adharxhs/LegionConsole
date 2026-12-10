@@ -196,11 +196,22 @@ CpuPage::CpuPage(const LiveHistory &history)
 {
     auto *meterCard = card(*body_, tr("CPU utilization"), 0);
     auto *threads = card(*body_, tr("Logical CPUs"), 2);
-    threads->parentWidget()->setAccessibleName(tr("Logical CPU readings"));
-    threads->parentWidget()->setMinimumHeight(220);
+    coresPanel_ = threads->parentWidget();
+    coresPanel_->setAccessibleName(tr("Logical CPU readings"));
+    coresPanel_->setMinimumHeight(270);
     auto *overview = card(*body_);
-    total_ = new LiveGraph(history, tr("Utilization history"), {{tr("CPU"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
-    total_->setKeys({"cpu/total", "cpu/temp"});
+    historyPanel_ = overview->parentWidget();
+    body_->removeWidget(coresPanel_);
+    body_->removeWidget(historyPanel_);
+    cpuPanels_ = new QGridLayout;
+    cpuPanels_->setSpacing(12);
+    cpuPanels_->addWidget(coresPanel_, 0, 0);
+    cpuPanels_->addWidget(historyPanel_, 1, 0);
+    cpuPanels_->setRowStretch(0, 2);
+    cpuPanels_->setRowStretch(1, 1);
+    body_->insertLayout(body_->count() - 1, cpuPanels_, 1);
+    total_ = new LiveGraph(history, tr("CPU utilization history"), {{tr("Overall CPU"), "%"}}, 100, true);
+    total_->setKeys({"cpu/total"});
     overview->addWidget(total_, 1);
     summary_ = label(tr("Waiting for CPU readings"), "reading");
     meterCard->addWidget(total_->meterWidget());
@@ -293,15 +304,33 @@ void CpuPage::updateReadings(const legion::Snapshot &snapshot, const legion::Ind
     if (!selected_)
         selection_->setText(present.empty() ? tr("No logical CPU readings")
                                            : tr("Choose a logical CPU to expand its history"));
-    if (rearrange)
+    if (rearrange) {
         placeCpus(columns_);
+        std::vector<LiveGraph::Series> series{{tr("Overall CPU"), "%"}};
+        QStringList keys{"cpu/total"};
+        for (const auto id : present) {
+            series.push_back({tr("CPU %1").arg(id), "%"});
+            keys << QStringLiteral("cpu/%1").arg(id);
+        }
+        total_->setSeries(std::move(series), std::move(keys));
+    }
     detail_->refresh();
 }
 
 void CpuPage::resizeEvent(QResizeEvent *event)
 {
     MonitorPage::resizeEvent(event);
-    const int columns = qBound(2, (viewport()->width() - 90) / 135, 6);
+    const bool wide = viewport()->width() >= 1050;
+    if (cpuPanels_ && wide != wideCpuPanels_) {
+        wideCpuPanels_ = wide;
+        cpuPanels_->removeWidget(historyPanel_);
+        cpuPanels_->addWidget(historyPanel_, wide ? 0 : 1, wide ? 1 : 0);
+        cpuPanels_->setColumnStretch(0, wide ? 3 : 1);
+        cpuPanels_->setColumnStretch(1, wide ? 2 : 0);
+        cpuPanels_->setRowStretch(1, wide ? 0 : 1);
+    }
+    const int available = viewport()->width() - 90;
+    const int columns = qBound(2, (wide ? available * 3 / 5 : available) / 135, 6);
     if (cores_ && columns_ != columns)
         placeCpus(columns);
 }
@@ -419,7 +448,9 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
                                       {{tr("Usage"), "%"}, {tr("Temperature"), "°C"}}, 100, true);
             view.load->setKeys({monitorKey("gpu", gpu.address, "usage"), monitorKey("gpu", gpu.address, "temperature")});
             layout->addWidget(view.load->meterWidget());
-            view.details = details(*layout, std::array{tr("VRAM"), tr("Shared memory"), tr("Graphics clock"),
+            view.vram = new ReadingBar(tr("VRAM used / total"), tr("GiB"), true);
+            layout->addWidget(view.vram);
+            view.details = details(*layout, std::array{tr("Shared memory"), tr("Graphics clock"),
                                                         tr("Temperature"), tr("Power draw")});
             layout->addWidget(view.load, 1);
         }
@@ -427,8 +458,10 @@ void GraphicsPage::updateReadings(const legion::Indicators &indicators)
         const bool suspended = gpu.runtime == "suspended";
         view.state->setText(suspended ? tr("%1  ·  Suspended").arg(address) :
                            tr("%1  ·  Runtime state %2").arg(address, gpu.runtime.empty() ? tr("unavailable") : text(gpu.runtime)));
+        view.vram->setValue(gpu.vram);
+        view.vram->setVisible(gpu.vram && gpu.vram->total > 0);
         const std::array values{
-            displayCapacity(gpu.vram, "GiB"), displayCapacity(gpu.sharedMemory, "GiB"),
+            displayCapacity(gpu.sharedMemory, "GiB"),
             displayMetric(gpu.currentClockMHz, "MHz"),
             displayMetric(availableValue(gpu.temperature), "°C"),
             displayMetric(availableValue(gpu.watts), "W") + (gpu.packagePower ? tr(" (SoC)") : QString())
