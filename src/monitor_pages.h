@@ -62,7 +62,8 @@ private:
     LiveGraph *swap_;
     ReadingBar *ramCapacity_;
     ReadingBar *swapCapacity_;
-    std::array<QLabel *, 7> values_;
+    QLabel *ramFacts_;
+    QLabel *swapFacts_;
 };
 
 class GraphicsPage final : public MonitorPage {

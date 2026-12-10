@@ -637,7 +637,7 @@ void FanPage::showPoint()
                               : tr("This target is fixed under the current curve and power conditions."));
     for (std::size_t fan = 0; fan < point.pwm.size(); ++fan) {
         details_[fan]->setText(point.rpm[fan] ? tr("%1 RPM").arg(*point.rpm[fan])
-            : point.pwm[fan] ? tr("%1% duty").arg(formatNumber(*point.pwm[fan] * 100.0 / 255))
+            : point.pwm[fan] ? tr("%1 duty").arg(formatPercent(*point.pwm[fan] * 100.0 / 255))
                              : tr("Unavailable"));
     }
     for (std::size_t sensor = 0; sensor < point.upper.size(); ++sensor) {

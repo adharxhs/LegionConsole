@@ -40,14 +40,13 @@ public:
     struct Series { QString name, unit; };
     LiveGraph(const LiveHistory &history, const QString &title, std::vector<Series> series,
               double minimumCeiling = 0, bool compact = false, bool externalRange = false);
-    QWidget *meterWidget() const { return meter_; }
+    QWidget *meterWidget() const;
     void setKeys(QStringList keys);
     void refresh();
     void setMinimumCeiling(double value);
     void setTimeRangeIndex(int index);
 
 protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
 
@@ -60,8 +59,6 @@ private:
     std::optional<qint64> hovered_;
     QComboBox *range_;
     QLabel *time_;
-    QWidget *meter_ = nullptr;
-    QLabel *headline_ = nullptr;
     MeterDial *dial_ = nullptr;
     std::vector<QLabel *> legends_;
     LivePlot *plot_ = nullptr;

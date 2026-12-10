@@ -210,6 +210,14 @@ private slots:
             navigation->showPage(int(i));
             QCoreApplication::processEvents();
             QVERIFY(pages[i].first->isVisible());
+            for (const auto *value : pages[i].first->findChildren<QLabel *>("monitorHeadline")) {
+                if (!value->isVisible())
+                    continue;
+                const auto *dial = value->parentWidget();
+                QVERIFY(dial->rect().contains(value->geometry()));
+                QVERIFY(value->geometry().center().y() > dial->height() / 2);
+                QVERIFY(value->fontMetrics().horizontalAdvance(value->text()) <= value->width());
+            }
             if (pages[i].first == cpu) {
                 const auto *coreCell = cpu->findChild<QToolButton *>("coreUsageCell");
                 const auto *overall = cpu->findChild<QWidget *>("utilizationDial");

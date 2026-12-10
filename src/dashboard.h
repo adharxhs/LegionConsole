@@ -55,6 +55,7 @@ private:
     ReadingBar *ramCapacity_;
     ReadingBar *swap_;
     std::array<Gauge *, 3> fans_;
+    std::array<std::optional<double>, 3> fanScales_{};
     QGridLayout *graphicsDevices_;
     QLabel *graphicsEmpty_;
     std::vector<GpuView> gpus_;

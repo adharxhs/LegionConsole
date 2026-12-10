@@ -338,14 +338,17 @@ MemoryPage::MemoryPage(const LiveHistory &history)
     ramPanel->addWidget(label(tr("RAM utilization"), "panelTitle"));
     ramPanel->addWidget(ram_->meterWidget());
     ramCapacity_ = new ReadingBar(tr("RAM used / total"), tr("GiB"), true);
+    ramCapacity_->setStyleSheet(QStringLiteral("QLabel { font-size: 11pt; }"));
     ramPanel->addWidget(ramCapacity_);
+    ramFacts_ = label({}, "memoryFacts");
+    ramPanel->addWidget(ramFacts_);
     swapPanel->addWidget(label(tr("Swap utilization"), "panelTitle"));
     swapPanel->addWidget(swap_->meterWidget());
     swapCapacity_ = new ReadingBar(tr("Swap used / total"), tr("GiB"), true);
+    swapCapacity_->setStyleSheet(QStringLiteral("QLabel { font-size: 11pt; }"));
     swapPanel->addWidget(swapCapacity_);
-    auto *memory = card(*body_);
-    values_ = details(*memory, std::array{tr("RAM used"), tr("RAM available"), tr("RAM total"), tr("RAM cache"),
-                                         tr("Swap used"), tr("Swap free"), tr("Swap total")});
+    swapFacts_ = label({}, "memoryFacts");
+    swapPanel->addWidget(swapFacts_);
     historyLayout_ = new QGridLayout;
     historyLayout_->setSpacing(16);
     historyLayout_->addWidget(ram_, 0, 0);
@@ -375,16 +378,11 @@ void MemoryPage::updateReadings(const legion::Indicators &indicators, const legi
     const auto swap = indicators.swapGiB;
     ramCapacity_->setValue(ram);
     swapCapacity_->setValue(swap, swap && swap->total == 0 ? tr("Swap is disabled") : tr("Unavailable"));
-    const std::array values{
-        ram ? legion::Value{ram->used} : legion::Value{}, divide(system.availableMemory, GiB),
-        ram ? legion::Value{ram->total} : legion::Value{}, divide(system.cachedMemory, GiB),
-        swap ? legion::Value{swap->used} : legion::Value{},
-        swap ? legion::Value{swap->total - swap->used} : legion::Value{},
-        swap ? legion::Value{swap->total} : legion::Value{}
-    };
-    for (std::size_t i = 0; i < values.size(); ++i)
-        values_[i]->setText(i >= 4 && swap && swap->total == 0 ? tr("Swap is disabled")
-                                                             : displayMetric(values[i], "GiB"));
+    ramFacts_->setText(tr("Available  %1 · Cache  %2")
+        .arg(displayMetric(divide(system.availableMemory, GiB), "GiB"),
+             displayMetric(divide(system.cachedMemory, GiB), "GiB")));
+    swapFacts_->setText(swap && swap->total == 0 ? QString()
+        : tr("Free  %1").arg(displayMetric(swap ? legion::Value{swap->total - swap->used} : legion::Value{}, "GiB")));
     ram_->refresh();
     swap_->refresh();
 }

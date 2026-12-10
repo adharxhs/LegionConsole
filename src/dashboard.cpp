@@ -71,15 +71,16 @@ QPushButton *addPanelHeading(QVBoxLayout &panel, const QString &title, const QSt
 QString format(legion::Reading value, const QString &unit)
 {
     using enum legion::Status;
+    const auto formatted = unit == "%" ? formatPercent(value.value) : formatNumber(value.value) + unit;
     switch (value.status) {
     case Available:
-        return formatNumber(value.value) + unit;
+        return formatted;
     case Missing:
         return QObject::tr("Unavailable");
     case Unsupported:
         return QObject::tr("Unsupported");
     case Stale:
-        return QObject::tr("%1%2 (stale)").arg(formatNumber(value.value), unit);
+        return QObject::tr("%1 (stale)").arg(formatted);
     }
     return {};
 }
@@ -88,87 +89,42 @@ QString format(legion::Reading value, const QString &unit)
 
 class Gauge final : public QWidget {
 public:
-    explicit Gauge(const QString &name, bool compact = false, bool prominent = false)
+    explicit Gauge(const QString &name, bool prominent = false)
     {
-        name_ = label(name, "secondary");
-        value_ = reading(name, prominent ? "monitorHeadline" : "metricValue");
-        dial_ = new MeterDial;
-        if (prominent)
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(3);
+        auto *title = label(name, "secondary");
+        title->setAlignment(Qt::AlignCenter);
+        title->setWordWrap(true);
+        layout->addWidget(title);
+        dial_ = prominent ? new MeterDial(104, 190) : new MeterDial(84, 144);
+        dial_->setAccessibleName(name);
+        if (prominent) {
             dial_->setObjectName("utilizationDial");
-        if (compact) {
-            auto *row = new QHBoxLayout(this);
-            row->setContentsMargins(0, 0, 0, 0);
-            row->setSpacing(6);
-            dial_->setFixedSize(45, 40);
-            row->addWidget(dial_);
-            auto *text = new QVBoxLayout;
-            text->setSpacing(0);
-            text->addWidget(name_);
-            text->addWidget(value_);
-            row->addLayout(text, 1);
-        } else {
-            auto *layout = new QVBoxLayout(this);
-            layout->setContentsMargins(0, 0, 0, 0);
-            layout->setSpacing(2);
-            name_->setAlignment(Qt::AlignCenter);
-            layout->addWidget(name_);
-            dial_->setMinimumHeight(prominent ? 96 : 64);
-            value_->setAlignment(Qt::AlignCenter);
-            if (prominent) {
-                auto *instrument = new QGridLayout;
-                dial_->setMinimumHeight(100);
-                instrument->addWidget(dial_, 0, 0);
-                instrument->addWidget(value_, 0, 0, Qt::AlignCenter);
-                layout->addLayout(instrument);
-            } else {
-                layout->addWidget(dial_);
-                layout->addWidget(value_);
-            }
+            dial_->valueLabel()->setObjectName("monitorHeadline");
         }
+        layout->addWidget(dial_);
+        scale_ = label({}, "secondary");
+        scale_->setAlignment(Qt::AlignCenter);
+        scale_->hide();
+        layout->addWidget(scale_);
     }
 
     void setValue(const QString &text, std::optional<double> fraction)
     {
-        value_->setText(text);
-        dial_->setFraction(fraction);
-        if (dial_->objectName() == "utilizationDial")
-            fitHeadline();
+        dial_->setReading(text, fraction);
     }
 
-protected:
-    void resizeEvent(QResizeEvent *event) override
+    void setRpmScale(std::optional<double> ceiling)
     {
-        QWidget::resizeEvent(event);
-        if (dial_->objectName() != "utilizationDial")
-            return;
-        const int height = std::clamp(qRound(width() * .52), 104, 202);
-        if (dial_->height() != height)
-            dial_->setFixedHeight(height);
-        fitHeadline();
+        scale_->setText(ceiling ? tr("0–%1 RPM").arg(formatNumber(*ceiling)) : QString());
+        scale_->setVisible(ceiling.has_value());
     }
 
 private:
-    void fitHeadline()
-    {
-        const int diameter = std::min(width() - 10, int((dial_->height() - 8) / .82));
-        const int space = std::max(28, int(diameter * .82));
-        auto font = value_->font();
-        font.setBold(true);
-        font.setPixelSize(std::clamp(diameter / 4, 14, 54));
-        const QFontMetrics metrics(font);
-        const int needed = std::max(metrics.horizontalAdvance(QStringLiteral("100.00%")),
-                                    metrics.horizontalAdvance(value_->text()));
-        if (needed > space)
-            font.setPixelSize(std::max(10, font.pixelSize() * space / needed));
-        const auto style = QStringLiteral("font-size: %1px; font-weight: 700;").arg(font.pixelSize());
-        if (value_->styleSheet() != style)
-            value_->setStyleSheet(style);
-    }
-
-private:
-    QLabel *name_;
-    QLabel *value_;
     MeterDial *dial_;
+    QLabel *scale_;
 };
 
 
@@ -230,7 +186,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     resourceMeters_->setContentsMargins(0, 0, 0, 0);
     resourceMeters_->setSpacing(14);
     auto *cpuCard = panel();
-    cpu_ = new Gauge(tr("Overall CPU usage"), false, true);
+    cpu_ = new Gauge(tr("Overall CPU usage"), true);
     cpuCard->addWidget(cpu_);
     cpuTemperature_ = reading(tr("CPU temperature"), "reading");
     cpuCard->addWidget(cpuTemperature_, 0, Qt::AlignCenter);
@@ -239,7 +195,7 @@ Dashboard::Dashboard(const QString &source, QWidget *parent)
     cpuCard->setAlignment(Qt::AlignTop);
     resourceMeters_->addWidget(cpuCard->parentWidget(), 1);
     auto *ramCard = panel();
-    ram_ = new Gauge(tr("RAM usage"), false, true);
+    ram_ = new Gauge(tr("RAM usage"), true);
     ramCard->addWidget(ram_);
     ramCapacity_ = new ReadingBar(tr("RAM used / total"), tr("GiB"), true);
     ramCard->addWidget(ramCapacity_);
@@ -342,7 +298,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     std::optional<double> ram;
     if (indicators.ramGiB && indicators.ramGiB->total > 0)
         ram = indicators.ramGiB->used / indicators.ramGiB->total;
-    ram_->setValue(ram ? formatNumber(*ram * 100) + "%" : tr("Unavailable"), ram);
+    ram_->setValue(ram ? formatPercent(*ram * 100) : tr("Unavailable"), ram);
     cpuClock_->setValue(indicators.cpuClockMHz);
     ramCapacity_->setValue(indicators.ramGiB);
     swap_->setValue(indicators.swapGiB, indicators.swapGiB && indicators.swapGiB->total == 0
@@ -363,8 +319,13 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
     constexpr std::array fanMetrics{legion::FanSpeed, legion::SecondFanSpeed, legion::ThirdFanSpeed};
     for (std::size_t i = 0; i < fans_.size(); ++i) {
         const auto speed = snapshot[fanMetrics[i]];
-        const auto ceiling = indicators.fanMax[i];
+        auto &ceiling = fanScales_[i];
+        if (indicators.fanMax[i])
+            ceiling = std::max(ceiling.value_or(0), *indicators.fanMax[i]);
+        if (ceiling && speed.status == Available)
+            ceiling = std::max(*ceiling, speed.value);
         fans_[i]->setValue(format(speed, tr(" RPM")), fraction(speed, ceiling));
+        fans_[i]->setRpmScale(ceiling);
         fans_[i]->setToolTip(ceiling ? tr("Gauge scale: 0–%1 RPM").arg(*ceiling)
                                     : tr("No calibrated RPM scale reported"));
         if (speed.status != Missing || i < 2)
@@ -391,7 +352,7 @@ void Dashboard::updateReadings(const legion::Snapshot &snapshot, const legion::I
             auto *heading = label(name, "reading");
             heading->setWordWrap(true);
 
-            auto *usage = new Gauge(tr("GPU usage"), false, true);
+            auto *usage = new Gauge(tr("GPU usage"), true);
             group->addWidget(usage);
             auto *temperature = reading(tr("GPU temperature"), "reading");
             group->addWidget(temperature, 0, Qt::AlignCenter);
@@ -549,7 +510,7 @@ void applyConsoleTheme(QWidget &window, const QString &choice)
         QLabel#secondary, QLabel#graphInspectionTime { color: @muted; }
         QLabel#reading { font-weight: 600; }
         QLabel#metricValue { font-size: 13pt; font-weight: 700; }
-        QLabel#monitorHeadline { font-size: 27pt; font-weight: 700; }
+        QLabel#memoryFacts { font-size: 11pt; }
         QLabel#graphLegend { color: @muted; }
         QTreeWidget, QTableWidget { background: @base; alternate-background-color: @alternate; }
         QHeaderView::section { background: @accentSurface; color: @text; padding: 5px; border: 0; }

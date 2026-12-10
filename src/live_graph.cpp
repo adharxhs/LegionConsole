@@ -77,9 +77,11 @@ QString displayMetric(legion::Value value, const QString &unit)
 {
     if (!value)
         return QObject::tr("Unavailable");
+    if (unit == "%")
+        return formatPercent(*value);
     const auto formatted = *value > 0 && *value < 0.005 ? QStringLiteral("<0.01") : formatNumber(*value);
     return formatted
-        + (unit == "%" || unit.isEmpty() ? QString() : QStringLiteral(" ")) + unit;
+        + (unit.isEmpty() ? QString() : QStringLiteral(" ")) + unit;
 }
 
 QString displayCapacity(std::optional<legion::Capacity> capacity, const QString &unit)
@@ -288,20 +290,11 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     heading->addWidget(range_);
     layout->addLayout(heading);
     if (compact) {
-        meter_ = new QWidget;
-        auto *meter = new QHBoxLayout(meter_);
-        meter->setContentsMargins(0, 0, 0, 0);
-        meter->setSpacing(10);
         dial_ = new MeterDial;
         dial_->setObjectName("utilizationDial");
-        dial_->setFixedSize(54, 45);
-        meter->addWidget(dial_);
-        headline_ = plainLabel(QStringLiteral("—"), "monitorHeadline");
-        headline_->setWordWrap(false);
-        headline_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        meter->addWidget(headline_, 1);
-        layout->addWidget(meter_);
-        meter_->installEventFilter(this);
+        dial_->setAccessibleName(series_.front().name);
+        dial_->valueLabel()->setObjectName("monitorHeadline");
+        layout->addWidget(dial_);
     }
     plot_ = new LivePlot(*this, minimumCeiling, compact);
     plot_->setAccessibleName(title);
@@ -335,6 +328,11 @@ LiveGraph::LiveGraph(const LiveHistory &history, const QString &title, std::vect
     updateLegend();
 }
 
+QWidget *LiveGraph::meterWidget() const
+{
+    return dial_;
+}
+
 void LiveGraph::setKeys(QStringList keys)
 {
     if (keys_ == keys)
@@ -352,22 +350,6 @@ void LiveGraph::refresh()
         updateLegend();
         plot_->update();
     }
-}
-
-bool LiveGraph::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched != meter_ || event->type() != QEvent::Resize)
-        return QWidget::eventFilter(watched, event);
-    const int width = static_cast<QResizeEvent *>(event)->size().width();
-    const bool compactMeter = width < 205;
-    const int diameter = std::clamp(width / 6, 48, 124);
-    const QSize dialSize(diameter, qRound(diameter * .82));
-    if (dial_->size() != dialSize)
-        dial_->setFixedSize(dialSize);
-    const auto fontStyle = compactMeter ? QStringLiteral("font-size: 20pt;") : QString();
-    if (headline_->styleSheet() != fontStyle)
-        headline_->setStyleSheet(fontStyle);
-    return false;
 }
 
 void LiveGraph::showEvent(QShowEvent *event)
@@ -412,13 +394,12 @@ void LiveGraph::updateLegend()
         const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
         const auto value = point != points.end() && point->time == when ? point->value : legion::Value{};
         legends_[i]->setText(tr("%1  ·  %2").arg(series_[i].name, displayMetric(value, series_[i].unit)));
-        if (headline_ && i == 0) {
+        if (dial_ && i == 0) {
             if (hovered_)
                 timeText += tr("  ·  %1").arg(displayMetric(value, series_[i].unit));
             const auto current = !points.empty() && points.back().time == latest ? points.back().value : legion::Value{};
-            headline_->setText(current ? displayMetric(current, series_[i].unit) : QStringLiteral("—"));
-            headline_->setAccessibleDescription(displayMetric(current, series_[i].unit));
-            dial_->setFraction(current ? legion::Value{*current / 100} : legion::Value{});
+            dial_->setReading(current ? displayMetric(current, series_[i].unit) : QStringLiteral("—"),
+                              current ? legion::Value{*current / 100} : legion::Value{});
         }
     }
     time_->setText(timeText);

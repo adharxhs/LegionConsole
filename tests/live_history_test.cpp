@@ -25,7 +25,7 @@ private slots:
         window.setProperty(Clock24HourProperty, true);
         QCOMPARE(formatClockTime(window, afternoon), QString("15:08:09"));
         QCOMPARE(formatClockTime(window, afternoon, true), QString("Dec 4, 15:08:09"));
-        QCOMPARE(displayMetric(12.3451, "%"), QString("12.35%"));
+        QCOMPARE(displayMetric(12.3451, "%"), QString("12.3%"));
         QCOMPARE(displayMetric(52.1, "°C"), QString("52.1 °C"));
         QCOMPARE(displayMetric(0.0008, "MiB/s"), QString("<0.01 MiB/s"));
         QCOMPARE(formatNumber(-0.001), QString("0"));
@@ -48,7 +48,7 @@ private slots:
         graph.refresh();
         const auto *legend = graph.findChild<QLabel *>("graphLegend");
         QVERIFY(legend);
-        QVERIFY(legend->text().contains("90%"));
+        QVERIFY(legend->text().contains("90.0%"));
         const auto *time = graph.findChild<QLabel *>("graphInspectionTime");
         QVERIFY(time && time->text().isEmpty());
         auto *plot = graph.findChild<QWidget *>("livePlot");
@@ -59,9 +59,9 @@ private slots:
         QVERIFY(!time->text().contains("sample", Qt::CaseInsensitive));
         QVERIFY(time->text().contains(QLocale().amText()) || time->text().contains(QLocale().pmText()));
         QTest::keyClick(plot, Qt::Key_Left);
-        QVERIFY(legend->text().contains("0%"));
+        QVERIFY(legend->text().contains("0.0%"));
         QTest::keyClick(plot, Qt::Key_Escape);
-        QVERIFY(legend->text().contains("90%"));
+        QVERIFY(legend->text().contains("90.0%"));
         QVERIFY(time->text().isEmpty());
         auto *range = graph.findChild<QComboBox *>();
         QCOMPARE(range->count(), 3);
@@ -85,7 +85,7 @@ private slots:
         QVERIFY(time && time->text().isEmpty());
         bool foundRoundedUsage = false;
         for (const auto *series : page.findChildren<QPushButton *>("historySeries"))
-            foundRoundedUsage |= series->text().contains("12.35%");
+            foundRoundedUsage |= series->text().contains("12.3%");
         QVERIFY(foundRoundedUsage);
         auto *plot = page.findChild<QWidget *>("historyPlot");
         QVERIFY(plot);

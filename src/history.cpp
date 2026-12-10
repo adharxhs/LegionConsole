@@ -331,7 +331,7 @@ private:
             const auto label = QCoreApplication::translate("HistoryPage", item.label);
             const auto unit = QString::fromUtf8(units[item.metric]);
             const auto value = point && point->values[i]
-                ? formatNumber(*point->values[i]) + (unit == "%" ? QString() : QStringLiteral(" ")) + unit
+                ? (unit == "%" ? formatPercent(*point->values[i]) : formatNumber(*point->values[i]) + " " + unit)
                 : tr("—");
             auto *button = buttons_[i];
             button->setText(tr("%1  ·  %2").arg(label, value));

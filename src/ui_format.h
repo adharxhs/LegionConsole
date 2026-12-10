@@ -19,6 +19,11 @@ inline QString formatNumber(double value)
     return text == "-0" ? QStringLiteral("0") : text;
 }
 
+inline QString formatPercent(double value)
+{
+    return QString::number(value == 0 ? 0 : value, 'f', 1) + '%';
+}
+
 inline QString formatClockTime(const QObject &window, const QDateTime &time, bool date = false,
                                bool seconds = true)
 {
