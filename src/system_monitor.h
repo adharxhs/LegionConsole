@@ -85,6 +85,7 @@ public:
 private:
     using Counters = std::array<Counter, 5>;
     std::filesystem::path root_;
+    std::string bootId_;
     double lastSeconds_ = 0;
     double lastProcessSeconds_ = 0;
     std::map<std::string, Counters> previous_;

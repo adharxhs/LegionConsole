@@ -22,6 +22,8 @@ public:
     explicit LiveHistory(qint64 maximumGap = 4000) : maximumGap_(maximumGap) {}
     qint64 maximumGap() const { return maximumGap_; }
     void record(qint64 time, const Readings &readings);
+    void restore(const std::map<QString, Points> &stored);
+    void replaceSeries(QString key, Points points, qint64 latest);
     const Points &points(const QString &key) const;
     qint64 latestTime() const { return latest_; }
 
@@ -51,6 +53,8 @@ public:
     void refresh();
     void setMinimumCeiling(double value);
     void setTimeRangeIndex(int index);
+    void setTimeSpan(qint64 milliseconds);
+    void useLatestRecordedValue() { useLatestRecordedValue_ = true; }
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -72,6 +76,7 @@ private:
     QScrollArea *legendScroll_ = nullptr;
     QGridLayout *legendLayout_ = nullptr;
     int legendColumns_ = 0;
+    bool useLatestRecordedValue_ = false;
     std::vector<QLabel *> legends_;
     std::vector<QLabel *> swatches_;
     LivePlot *plot_ = nullptr;

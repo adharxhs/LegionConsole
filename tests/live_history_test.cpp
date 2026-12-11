@@ -11,6 +11,10 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QTest>
+#include <QTemporaryDir>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <algorithm>
 
 class LiveHistoryTest : public QObject {
     Q_OBJECT
@@ -94,10 +98,8 @@ private slots:
             QVERIFY(range->itemText(index).endsWith(" s"));
         const auto *time = page.findChild<QLabel *>("graphInspectionTime");
         QVERIFY(time && time->text().isEmpty());
-        bool foundRoundedUsage = false;
-        for (const auto *series : page.findChildren<QPushButton *>("historySeries"))
-            foundRoundedUsage |= series->text().contains("12.3%");
-        QVERIFY(foundRoundedUsage);
+        const auto buttons = page.findChildren<QPushButton *>("historySeries");
+        QTRY_VERIFY(std::ranges::any_of(buttons, [](auto *button) { return button->text().contains("12.3%"); }));
         auto *plot = page.findChild<QWidget *>("historyPlot");
         QVERIFY(plot);
         const auto captures = qEnvironmentVariable("LEGION_MONITOR_TEST_CAPTURES");
@@ -111,6 +113,50 @@ private slots:
         QTest::keyClick(plot, Qt::Key_Left);
         QVERIFY(!time->text().isEmpty());
         QVERIFY(!time->text().contains(QLocale().amText()) && !time->text().contains(QLocale().pmText()));
+    }
+
+    void preservesOldHistoryAndRestoresMonitorSeriesAfterRestart()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("telemetry.sqlite");
+        {
+            auto database = QSqlDatabase::addDatabase("QSQLITE", "legacy-fixture");
+            database.setDatabaseName(path);
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(query.exec("CREATE TABLE samples (time INTEGER, metric INTEGER, value REAL, status INTEGER, "
+                               "PRIMARY KEY(metric, time))"));
+            query.prepare("INSERT INTO samples VALUES (?, ?, 42, 0)");
+            query.addBindValue(QDateTime::currentMSecsSinceEpoch() - 2000);
+            query.addBindValue(int(legion::CpuUsage));
+            QVERIFY(query.exec());
+        }
+        QSqlDatabase::removeDatabase("legacy-fixture");
+        {
+            HistoryPage page(false, nullptr, nullptr, path);
+            page.show();
+            const auto buttons = page.findChildren<QPushButton *>("historySeries");
+            QTRY_VERIFY(std::ranges::any_of(buttons, [](auto *button) { return button->text().contains("42.0%"); }));
+            page.record(legion::simulate(1, legion::Scenario::Normal),
+                        {{"ram/percent", 71}, {"swap/percent", {}}, {"pid/42/1/cpu", 75}});
+        }
+        LiveHistory restored;
+        HistoryPage page(false, nullptr, &restored, path);
+        page.show();
+        QTRY_VERIFY(!restored.points("ram/percent").empty());
+        QCOMPARE(restored.points("ram/percent").front().value, legion::Value{71});
+        QVERIFY(!restored.points("swap/percent").empty());
+        QVERIFY(!restored.points("swap/percent").front().value);
+        QVERIFY(restored.points("pid/42/1/cpu").empty());
+        auto selectors = page.findChildren<QComboBox *>();
+        const auto found = std::ranges::find_if(selectors, [](auto *box) { return box->accessibleName() == "History metric"; });
+        QVERIFY(found != selectors.end());
+        auto *metrics = *found;
+        QTRY_VERIFY(metrics->findData("ram/percent") >= 0);
+        metrics->setCurrentIndex(metrics->findData("ram/percent"));
+        QTRY_VERIFY(std::ranges::any_of(page.findChildren<QLabel *>("graphLegend"),
+            [](auto *label) { return label->isVisible() && label->text().contains("71.0%"); }));
     }
 
     void breaksTheLineWhenADeviceDisappears()

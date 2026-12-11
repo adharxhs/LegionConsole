@@ -18,6 +18,9 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSqlQuery>
+#include <QSqlDatabase>
+#include <QSignalBlocker>
+#include <functional>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QTimeZone>
@@ -61,10 +64,307 @@ using SeriesButtons = std::array<QPushButton *, series.size()>;
 
 }
 
+struct ChartSample {
+    qint64 time;
+    std::array<legion::Value, series.size()> values;
+};
+using MonitorFrames = std::vector<std::pair<qint64, LiveHistory::Readings>>;
+
+bool persistedMetric(const QString &key)
+{
+    return key == "cpu/total" || key == "cpu/temp" || key.startsWith("ram/") ||
+        key.startsWith("swap/") || key.startsWith("gpu/") || key.startsWith("fan/") ||
+        key.startsWith("net/") || key.startsWith("disk/");
+}
+
+QString csvField(QString field)
+{
+    field.replace('"', "\"\"");
+    return '"' + field + '"';
+}
+
+QString monitorUnit(const QString &key)
+{
+    if (key.endsWith("/used"))
+        return QStringLiteral("GiB");
+    if (key.endsWith("/temp") || key.endsWith("/temperature"))
+        return QStringLiteral("°C");
+    if (key.startsWith("fan/"))
+        return QStringLiteral("RPM");
+    if (key.endsWith("/reads") || key.endsWith("/writes"))
+        return QStringLiteral("ops/s");
+    if (key.startsWith("net/") || (key.startsWith("disk/") && !key.endsWith("/active")))
+        return QStringLiteral("MiB/s");
+    return QStringLiteral("%");
+}
+
+QString monitorLabel(const QString &key)
+{
+    const auto tr = [](const char *text) { return QCoreApplication::translate("HistoryPage", text); };
+    if (key == "cpu/total") return tr("CPU utilization");
+    if (key == "cpu/temp") return tr("CPU temperature");
+    if (key == "ram/percent") return tr("RAM utilization");
+    if (key == "ram/used") return tr("RAM used");
+    if (key == "swap/percent") return tr("Swap utilization");
+    const auto parts = key.split('/');
+    if (parts.value(0) == "fan")
+        return tr("Fan %1 speed").arg(parts.value(1));
+    if (parts.value(0) == "gpu")
+        return (parts.back() == "temperature" ? tr("GPU %1 temperature") : tr("GPU %1 utilization")).arg(parts.value(1));
+    if (parts.value(0) == "net")
+        return (parts.back() == "tx" ? tr("%1 upload") : tr("%1 download")).arg(parts.value(1));
+    if (parts.value(0) == "disk") {
+        const auto device = parts.value(1) == "total" ? tr("All drives") : parts.value(2);
+        if (parts.back() == "read") return tr("%1 read throughput").arg(device);
+        if (parts.back() == "write") return tr("%1 write throughput").arg(device);
+        if (parts.back() == "reads") return tr("%1 read operations").arg(device);
+        if (parts.back() == "writes") return tr("%1 write operations").arg(device);
+        if (parts.back() == "active") return tr("%1 active time").arg(device);
+    }
+    return key;
+}
+
+class HistoryStore final : public QObject {
+public:
+    bool open(const QString &path)
+    {
+        if (path.isEmpty())
+            return false;
+        name_ = QStringLiteral("legion-history-%1").arg(quintptr(this));
+        database_ = QSqlDatabase::addDatabase("QSQLITE", name_);
+        database_.setDatabaseName(path);
+        if (!database_.open())
+            return false;
+        const bool ready = [&] {
+            QSqlQuery query(database_);
+            // SQLite reuses pages released by the retention delete.
+            return query.exec("PRAGMA max_page_count=65536") &&
+                query.exec("CREATE TABLE IF NOT EXISTS samples (time INTEGER, metric INTEGER, "
+                           "value REAL, status INTEGER, PRIMARY KEY(metric, time))") &&
+                query.exec("CREATE INDEX IF NOT EXISTS samples_time ON samples (time)") &&
+                query.exec("CREATE TABLE IF NOT EXISTS monitor_samples (metric TEXT, time INTEGER, value REAL, "
+                           "PRIMARY KEY(metric, time)) WITHOUT ROWID") &&
+                query.exec("CREATE INDEX IF NOT EXISTS monitor_samples_time ON monitor_samples (time)");
+        }();
+        if (!ready)
+            database_.close();
+        return ready;
+    }
+
+    ~HistoryStore() override
+    {
+        if (!name_.isEmpty()) {
+            database_ = QSqlDatabase();
+            QSqlDatabase::removeDatabase(name_);
+        }
+    }
+
+    bool record(qint64 now, const std::optional<legion::Snapshot> &snapshot, const MonitorFrames &frames)
+    {
+        if (!database_.isOpen() || !database_.transaction())
+            return false;
+        const bool saved = [&] {
+            for (const auto *statement : {"DELETE FROM samples WHERE time < ? OR time > ?",
+                                          "DELETE FROM monitor_samples WHERE time < ? OR time > ?"}) {
+                QSqlQuery prune(database_);
+                if (!prune.prepare(statement))
+                    return false;
+                prune.addBindValue(now - day);
+                prune.addBindValue(now);
+                if (!prune.exec())
+                    return false;
+            }
+            if (snapshot) {
+                QSqlQuery insert(database_);
+                if (!insert.prepare("INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?)"))
+                    return false;
+                for (std::size_t i = 0; i < snapshot->size(); ++i) {
+                    const auto reading = (*snapshot)[i];
+                    if (((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
+                            && reading.status == legion::Status::Unsupported)
+                        || (i == legion::ThirdFanSpeed && (reading.status == legion::Status::Unsupported
+                                                           || reading.status == legion::Status::Missing)))
+                        continue;
+                    insert.bindValue(0, now);
+                    insert.bindValue(1, int(i));
+                    insert.bindValue(2, reading.status == legion::Status::Available ? QVariant(reading.value) : QVariant());
+                    insert.bindValue(3, int(reading.status));
+                    if (!insert.exec())
+                        return false;
+                }
+            }
+            QSqlQuery insert(database_);
+            if (!insert.prepare("INSERT OR REPLACE INTO monitor_samples VALUES (?, ?, ?)"))
+                return false;
+            for (const auto &[time, readings] : frames) {
+                for (const auto &[key, value] : readings) {
+                    insert.bindValue(0, key);
+                    insert.bindValue(1, time);
+                    insert.bindValue(2, value && std::isfinite(*value) ? QVariant(*value) : QVariant());
+                    if (!insert.exec())
+                        return false;
+                }
+            }
+            return true;
+        }();
+        if (saved && database_.commit())
+            return true;
+        database_.rollback();
+        return false;
+    }
+
+    std::optional<std::vector<ChartSample>> chart(qint64 from, qint64 to)
+    {
+        QStringList metricIds;
+        for (const auto &item : series)
+            metricIds.append(QString::number(item.metric));
+        QSqlQuery query(database_);
+        query.prepare(QStringLiteral("SELECT time, metric, value FROM samples "
+                                     "WHERE time BETWEEN ? AND ? AND metric IN (%1) ORDER BY time")
+                          .arg(metricIds.join(',')));
+        query.addBindValue(from);
+        query.addBindValue(to);
+        if (!query.exec())
+            return {};
+        std::vector<ChartSample> points;
+        while (query.next()) {
+            const auto metric = query.value(1).toUInt();
+            const auto found = std::ranges::find_if(series, [metric](const auto &item) { return item.metric == metric; });
+            if (found == series.end())
+                continue;
+            const auto time = query.value(0).toLongLong();
+            if (points.empty() || points.back().time != time)
+                points.push_back({time, {}});
+            points.back().values[found - series.begin()] = number(query.value(2));
+        }
+        return points;
+    }
+
+    std::map<QString, LiveHistory::Points> recent(qint64 now)
+    {
+        QSqlQuery query(database_);
+        query.prepare("SELECT metric, time, value FROM monitor_samples WHERE time BETWEEN ? AND ? ORDER BY time");
+        query.addBindValue(now - 300 * second);
+        query.addBindValue(now);
+        std::map<QString, LiveHistory::Points> readings;
+        if (query.exec()) {
+            while (query.next())
+                readings[query.value(0).toString()].push_back({query.value(1).toLongLong(), number(query.value(2))});
+        }
+        return readings;
+    }
+
+    QStringList metrics(qint64 from, qint64 to)
+    {
+        QSqlQuery query(database_);
+        query.prepare("SELECT DISTINCT metric FROM monitor_samples WHERE time BETWEEN ? AND ? ORDER BY metric");
+        query.addBindValue(from);
+        query.addBindValue(to);
+        QStringList result;
+        if (query.exec()) {
+            while (query.next())
+                result << query.value(0).toString();
+        }
+        return result;
+    }
+
+    LiveHistory::Points metric(const QString &key, qint64 from, qint64 to)
+    {
+        QSqlQuery query(database_);
+        query.prepare("SELECT time, value FROM monitor_samples WHERE metric = ? AND time BETWEEN ? AND ? ORDER BY time");
+        query.addBindValue(key);
+        query.addBindValue(from);
+        query.addBindValue(to);
+        LiveHistory::Points output;
+        if (!query.exec())
+            return output;
+        // Keep first, minimum, maximum and last readings per pixel-sized time bucket.
+        // Start a fresh bucket at missing readings or interruptions so lines keep their gaps.
+        std::vector<LiveHistory::Point> bucket;
+        const qint64 span = std::max<qint64>(1000, (to - from) / 600);
+        const auto flush = [&] {
+            if (bucket.empty())
+                return;
+            auto min = bucket.front(), max = bucket.front();
+            for (const auto &point : bucket) {
+                if (point.value < min.value) min = point;
+                if (point.value > max.value) max = point;
+            }
+            std::array points{bucket.front(), min, max, bucket.back()};
+            std::ranges::sort(points, {}, &LiveHistory::Point::time);
+            for (const auto &point : points)
+                if (output.empty() || output.back().time != point.time)
+                    output.push_back(point);
+            bucket.clear();
+        };
+        std::optional<qint64> last;
+        while (query.next()) {
+            LiveHistory::Point point{query.value(0).toLongLong(), number(query.value(1))};
+            if (last && point.time - *last > 12000) {
+                flush();
+                if (!output.empty() && output.back().value)
+                    output.push_back({*last + 1, {}});
+            }
+            last = point.time;
+            if (!bucket.empty() && (!point.value ||
+                (point.time - from) / span != (bucket.front().time - from) / span))
+                flush();
+            if (point.value)
+                bucket.push_back(point);
+            else if (output.empty() || output.back().value)
+                output.push_back(point);
+        }
+        flush();
+        return output;
+    }
+
+    bool exportCsv(const QString &path, qint64 from, qint64 to)
+    {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+            return false;
+        QTextStream out(&file);
+        out << "timestamp_utc,metric,unit,value,status\n";
+        constexpr std::array<const char *, 4> states{"available", "missing", "unsupported", "stale"};
+        for (const bool monitoring : {false, true}) {
+            QSqlQuery query(database_);
+            query.prepare(monitoring
+                ? "SELECT time, metric, value, CASE WHEN value IS NULL THEN 1 ELSE 0 END FROM monitor_samples WHERE time BETWEEN ? AND ? ORDER BY time, metric"
+                : "SELECT time, metric, value, status FROM samples WHERE time BETWEEN ? AND ? ORDER BY time, metric");
+            query.addBindValue(from);
+            query.addBindValue(to);
+            if (!query.exec())
+                return false;
+            while (query.next()) {
+                const auto state = query.value(3).toInt();
+                const auto id = query.value(1).toInt();
+                if ((!monitoring && (id < 0 || id >= legion::MetricCount)) || state < 0 || state >= int(states.size()))
+                    continue;
+                const auto metric = monitoring ? query.value(1).toString() : QString::fromLatin1(columns[id]);
+                const auto unit = monitoring ? monitorUnit(metric) : QString::fromUtf8(units[id]);
+                out << QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong(), QTimeZone::UTC).toString(Qt::ISODateWithMs)
+                    << ',' << csvField(metric) << ',' << csvField(unit) << ',' << query.value(2).toString()
+                    << ',' << states[state] << '\n';
+            }
+        }
+        out.flush();
+        return out.status() == QTextStream::Ok && file.commit();
+    }
+
+private:
+    static legion::Value number(const QVariant &value)
+    {
+        return !value.isNull() && std::isfinite(value.toDouble()) ? legion::Value{value.toDouble()} : legion::Value{};
+    }
+
+    QString name_;
+    QSqlDatabase database_;
+};
+
 class HistoryChart final : public QWidget {
 public:
-    HistoryChart(QSqlDatabase &database, QComboBox &range, QLabel &timestamp, SeriesButtons buttons)
-        : database_(database), range_(range), timestamp_(timestamp), buttons_(buttons)
+    HistoryChart(QLabel &timestamp, SeriesButtons buttons, std::function<void()> reload)
+        : timestamp_(timestamp), buttons_(buttons), reload_(std::move(reload))
     {
         setObjectName("historyPlot");
         setMinimumHeight(230);
@@ -81,36 +381,12 @@ public:
         updateSwatches();
     }
 
-    void reload()
+    void setSamples(qint64 from, qint64 to, std::optional<std::vector<ChartSample>> points)
     {
-        if (!isVisible())
-            return;
-        points_.clear();
-        end_ = QDateTime::currentMSecsSinceEpoch();
-        start_ = end_ - range_.currentData().toLongLong();
-        QStringList metricIds;
-        for (const auto &item : series)
-            metricIds.append(QString::number(item.metric));
-
-        QSqlQuery query(database_);
-        query.prepare(QStringLiteral("SELECT time, metric, value FROM samples "
-                                     "WHERE time BETWEEN ? AND ? AND metric IN (%1) ORDER BY time")
-                          .arg(metricIds.join(',')));
-        query.addBindValue(start_);
-        query.addBindValue(end_);
-        loadFailed_ = !query.exec();
-        while (!loadFailed_ && query.next()) {
-            const auto metric = query.value(1).toUInt();
-            const auto found = std::ranges::find_if(series, [metric](const auto &item) { return item.metric == metric; });
-            if (found == series.end())
-                continue;
-            const auto time = query.value(0).toLongLong();
-            if (points_.empty() || points_.back().time != time)
-                points_.push_back({time, {}});
-            const auto value = query.value(2);
-            if (!value.isNull() && std::isfinite(value.toDouble()))
-                points_.back().values[found - series.begin()] = value.toDouble();
-        }
+        start_ = from;
+        end_ = to;
+        loadFailed_ = !points;
+        points_ = std::move(points).value_or(std::vector<ChartSample>{});
         if (inspection_ && (*inspection_ < start_ || *inspection_ > end_))
             inspection_.reset();
         updateReadout();
@@ -128,7 +404,7 @@ protected:
     void showEvent(QShowEvent *event) override
     {
         QWidget::showEvent(event);
-        reload();
+        reload_();
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
@@ -299,11 +575,6 @@ protected:
     }
 
 private:
-    struct Sample {
-        qint64 time;
-        std::array<std::optional<double>, series.size()> values;
-    };
-
     QRectF area_;
 
     QPen seriesPen(std::size_t index) const
@@ -313,7 +584,7 @@ private:
 
     std::size_t closest(qint64 time) const
     {
-        const auto next = std::ranges::lower_bound(points_, time, {}, &Sample::time);
+        const auto next = std::ranges::lower_bound(points_, time, {}, &ChartSample::time);
         if (next == points_.end())
             return points_.size() - 1;
         if (next != points_.begin() && time - (next - 1)->time < next->time - time)
@@ -362,25 +633,25 @@ private:
         }
     }
 
-    QSqlDatabase &database_;
-    QComboBox &range_;
     QLabel &timestamp_;
     SeriesButtons buttons_;
-    std::vector<Sample> points_;
+    std::vector<ChartSample> points_;
+    std::function<void()> reload_;
     std::optional<qint64> inspection_;
     qint64 start_ = 0;
     qint64 end_ = 0;
     bool loadFailed_ = false;
 };
 
-HistoryPage::HistoryPage(bool simulated, QWidget *parent)
-    : QWidget(parent), database_(QSqlDatabase::addDatabase("QSQLITE", "telemetry-history"))
+HistoryPage::HistoryPage(bool simulated, QWidget *parent, LiveHistory *recent, const QString &databasePath)
+    : QWidget(parent), store_(new HistoryStore)
 {
     const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (simulated)
-        database_.setDatabaseName(":memory:");
-    else if (!directory.isEmpty() && QDir().mkpath(directory))
-        database_.setDatabaseName(QDir(directory).filePath("telemetry.sqlite"));
+    QString path = databasePath;
+    if (path.isEmpty() && simulated)
+        path = QStringLiteral(":memory:");
+    else if (path.isEmpty() && !directory.isEmpty() && QDir().mkpath(directory))
+        path = QDir(directory).filePath("telemetry.sqlite");
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 20, 24, 24);
@@ -391,6 +662,12 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
     auto *toolbar = new QHBoxLayout;
     toolbar->addWidget(new QLabel(tr("Time range")));
     toolbar->addWidget(range_);
+    metric_ = new QComboBox;
+    metric_->setAccessibleName(tr("History metric"));
+    metric_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    metric_->setMinimumContentsLength(18);
+    metric_->addItem(tr("Combined CPU, GPU and fans"));
+    toolbar->addWidget(metric_, 1);
     toolbar->addStretch();
     export_ = new QPushButton(tr("Export CSV"), this);
     export_->setAccessibleName(tr("Export selected range as CSV"));
@@ -417,75 +694,133 @@ HistoryPage::HistoryPage(bool simulated, QWidget *parent)
         legend->addWidget(button, int(i / 2), int(i % 2));
     }
     cardLayout->addLayout(legend);
-    chart_ = new HistoryChart(database_, *range_, *timestamp, buttons);
+    chart_ = new HistoryChart(*timestamp, buttons, [this] { reload(); });
     cardLayout->addWidget(chart_, 1);
     layout->addWidget(card, 1);
+    archiveGraph_ = new LiveGraph(archive_, tr("Recorded monitoring history"), {{tr("Reading"), {}}}, 0, false, true);
+    archiveGraph_->useLatestRecordedValue();
+    layout->addWidget(archiveGraph_, 1);
+    archiveGraph_->hide();
     status_ = new QLabel(simulated ? tr("Simulated samples for this session") : tr("Samples are retained for 24 hours"), this);
     status_->setObjectName("secondary");
     layout->addWidget(status_);
 
-    bool ready = !database_.databaseName().isEmpty() && database_.open();
-    if (ready) {
-        QSqlQuery schema(database_);
-        ready = schema.exec("CREATE TABLE IF NOT EXISTS samples (time INTEGER, metric INTEGER, "
-                            "value REAL, status INTEGER, PRIMARY KEY(metric, time))")
-            && schema.exec("CREATE INDEX IF NOT EXISTS samples_time ON samples (time)");
-    }
-    card->setVisible(ready);
-    range_->setEnabled(ready);
-    export_->setEnabled(ready);
-    if (!ready) {
-        database_.close();
-        status_->setText(tr("Telemetry history could not be opened"));
-    }
-    connect(range_, &QComboBox::currentIndexChanged, chart_, &HistoryChart::reload);
+    range_->setEnabled(false);
+    metric_->setEnabled(false);
+    export_->setEnabled(false);
+    connect(range_, &QComboBox::currentIndexChanged, this, [this] { reload(); });
+    connect(metric_, &QComboBox::currentIndexChanged, this, [this, card](int index) {
+        archiveGraph_->setVisible(index > 0);
+        card->setVisible(index == 0);
+        if (index > 0)
+            reload();
+    });
     connect(export_, &QPushButton::clicked, this, &HistoryPage::exportCsv);
+    store_->moveToThread(&worker_);
+    connect(&worker_, &QThread::finished, store_, &QObject::deleteLater);
+    worker_.start();
+    QMetaObject::invokeMethod(store_, [this, recent, path] {
+        const bool ready = store_->open(path);
+        auto readings = ready && recent ? store_->recent(QDateTime::currentMSecsSinceEpoch())
+                                        : std::map<QString, LiveHistory::Points>{};
+        QMetaObject::invokeMethod(this, [this, recent, ready, readings = std::move(readings)] {
+            ready_ = ready;
+            if (recent)
+                recent->restore(readings);
+            range_->setEnabled(ready);
+            metric_->setEnabled(ready);
+            export_->setEnabled(ready);
+            if (!ready)
+                status_->setText(tr("Telemetry history could not be opened"));
+            reload();
+        });
+    });
 }
 
 HistoryPage::~HistoryPage()
 {
-    delete chart_;
-    database_ = QSqlDatabase();
-    QSqlDatabase::removeDatabase("telemetry-history");
+    // Drain accepted sample batches before closing the worker-owned database.
+    QMetaObject::invokeMethod(store_, [this] {
+        if (!pending_.empty())
+            store_->record(QDateTime::currentMSecsSinceEpoch(), {}, pending_);
+    }, Qt::BlockingQueuedConnection);
+    worker_.quit();
+    worker_.wait();
 }
 
-void HistoryPage::record(const legion::Snapshot &snapshot)
+void HistoryPage::showEvent(QShowEvent *event)
 {
-    const auto now = QDateTime::currentMSecsSinceEpoch();
-    if (!database_.isOpen() || (now >= lastRecord_ && now - lastRecord_ < historyWriteInterval))
-        return;
+    QWidget::showEvent(event);
+    if (metric_->currentIndex() > 0)
+        reload();
+}
 
-    if (!database_.transaction()) {
-        status_->setText(tr("Could not save telemetry history"));
+void HistoryPage::record(const legion::Snapshot &snapshot, LiveHistory::Readings monitor, qint64 timestamp)
+{
+    const auto now = timestamp > 0 ? timestamp : QDateTime::currentMSecsSinceEpoch();
+    if (!monitor.empty() && (now < lastMonitor_ || now - lastMonitor_ >= 4500)) {
+        std::erase_if(monitor, [](const auto &entry) { return !persistedMetric(entry.first); });
+        QStringList present;
+        for (const auto &[key, value] : monitor)
+            present << key;
+        for (const auto &key : lastMetrics_)
+            monitor.try_emplace(key, std::nullopt);
+        lastMetrics_ = std::move(present);
+        pending_.emplace_back(now, std::move(monitor));
+        lastMonitor_ = now;
+    }
+    if (now >= lastRecord_ && now - lastRecord_ < historyWriteInterval)
         return;
-    }
-    QSqlQuery insert(database_);
-    insert.prepare("INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?)");
-    bool saved = true;
-    for (std::size_t i = 0; i < snapshot.size() && saved; ++i) {
-        const auto reading = snapshot[i];
-        if (((i == legion::IntegratedGpuUsage || i == legion::GpuUsage)
-                && reading.status == legion::Status::Unsupported)
-            || (i == legion::ThirdFanSpeed && (reading.status == legion::Status::Unsupported
-                                               || reading.status == legion::Status::Missing)))
-            continue;
-        insert.bindValue(0, now);
-        insert.bindValue(1, static_cast<int>(i));
-        insert.bindValue(2, reading.status == legion::Status::Available ? QVariant(reading.value) : QVariant());
-        insert.bindValue(3, static_cast<int>(reading.status));
-        saved = insert.exec();
-    }
-    QSqlQuery prune(database_);
-    prune.prepare("DELETE FROM samples WHERE time < ? OR time > ?");
-    prune.addBindValue(now - day);
-    prune.addBindValue(now);
-    if (!saved || !prune.exec() || !database_.commit()) {
-        database_.rollback();
-        status_->setText(tr("Could not save telemetry history"));
-        return;
-    }
     lastRecord_ = now;
-    chart_->reload();
+    auto frames = std::exchange(pending_, {});
+    QMetaObject::invokeMethod(store_, [this, now, snapshot, frames = std::move(frames)] {
+        const bool saved = store_->record(now, snapshot, frames);
+        QMetaObject::invokeMethod(this, [this, saved] {
+            if (!saved && ready_)
+                status_->setText(tr("Could not save telemetry history"));
+            else if (saved)
+                reload();
+        });
+    });
+}
+
+void HistoryPage::reload()
+{
+    if (!isVisible() || !ready_)
+        return;
+    const auto id = ++request_;
+    const auto end = QDateTime::currentMSecsSinceEpoch();
+    const auto span = range_->currentData().toLongLong();
+    const auto key = metric_->currentData().toString();
+    QMetaObject::invokeMethod(store_, [this, id, end, span, key] {
+        auto metrics = store_->metrics(end - day, end);
+        auto chart = key.isEmpty() ? store_->chart(end - span, end) : std::nullopt;
+        auto points = key.isEmpty() ? LiveHistory::Points{} : store_->metric(key, end - span, end);
+        QMetaObject::invokeMethod(this, [this, id, end, span, key, metrics = std::move(metrics),
+                                        chart = std::move(chart), points = std::move(points)]() mutable {
+            if (id != request_)
+                return;
+            {
+                const QSignalBlocker blocked(metric_);
+                while (metric_->count() > 1)
+                    metric_->removeItem(metric_->count() - 1);
+                if (!key.isEmpty() && !metrics.contains(key))
+                    metrics << key;
+                for (const auto &entry : metrics)
+                    metric_->addItem(monitorLabel(entry), entry);
+                metric_->setCurrentIndex(key.isEmpty() ? 0 : metric_->findData(key));
+            }
+            if (key.isEmpty()) {
+                chart_->setSamples(end - span, end, std::move(chart));
+            } else {
+                archive_.replaceSeries(key, std::move(points), end);
+                const auto unit = monitorUnit(key);
+                archiveGraph_->setTimeSpan(span);
+                archiveGraph_->setMinimumCeiling(unit == "%" || unit == "°C" ? 100 : 0);
+                archiveGraph_->setSeries({{monitorLabel(key), unit}}, {key});
+            }
+        });
+    });
 }
 
 void HistoryPage::exportCsv()
@@ -493,31 +828,14 @@ void HistoryPage::exportCsv()
     const auto path = QFileDialog::getSaveFileName(this, tr("Export telemetry"), "telemetry.csv", tr("CSV (*.csv)"));
     if (path.isEmpty())
         return;
-    QSaveFile file(path);
-    QSqlQuery query(database_);
+    export_->setEnabled(false);
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    query.prepare("SELECT time, metric, value, status FROM samples WHERE time BETWEEN ? AND ? ORDER BY time, metric");
-    query.addBindValue(now - range_->currentData().toLongLong());
-    query.addBindValue(now);
-    if (!query.exec() || !file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        status_->setText(tr("Could not export telemetry history"));
-        return;
-    }
-    QTextStream out(&file);
-    out << "timestamp_utc,metric,unit,value,status\n";
-    constexpr std::array<const char *, 4> states{"available", "missing", "unsupported", "stale"};
-    while (query.next()) {
-        const auto metric = query.value(1).toInt();
-        const auto state = query.value(3).toInt();
-        if (metric < 0 || metric >= legion::MetricCount || state < 0 || state >= int(states.size()))
-            continue;
-        out << QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong(), QTimeZone::UTC).toString(Qt::ISODateWithMs)
-            << ',' << columns[metric] << ',' << units[metric] << ',' << query.value(2).toString()
-            << ',' << states[state] << '\n';
-    }
-    out.flush();
-    if (out.status() != QTextStream::Ok || !file.commit())
-        status_->setText(tr("Could not export telemetry history"));
-    else
-        status_->setText(tr("Telemetry history exported"));
+    const auto from = now - range_->currentData().toLongLong();
+    QMetaObject::invokeMethod(store_, [this, path, from, now] {
+        const bool saved = store_->exportCsv(path, from, now);
+        QMetaObject::invokeMethod(this, [this, saved] {
+            export_->setEnabled(ready_);
+            status_->setText(saved ? tr("Telemetry history exported") : tr("Could not export telemetry history"));
+        });
+    });
 }

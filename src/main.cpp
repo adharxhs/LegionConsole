@@ -316,7 +316,7 @@ int main(int argc, char **argv)
                      [navigation, fansIndex] { navigation->showPage(fansIndex); });
     navigation->addPage(makeDisplayPage(simulated), QObject::tr("Display & Lighting"), "display");
     navigation->addPage(makeAudioPage(simulated), QObject::tr("Audio"), "audio");
-    auto *history = new HistoryPage(simulated, navigation);
+    auto *history = new HistoryPage(simulated, navigation, &monitorHistory);
     navigation->addPage(history, QObject::tr("History"), "history");
 
     auto *diagnosticPage = new QWidget;
@@ -402,6 +402,7 @@ int main(int argc, char **argv)
     legion::LinuxTelemetry linuxTelemetry;
     legion::SystemMonitor systemMonitor;
     unsigned tick = 0;
+    qint64 lastTelemetry = 0;
     QTimer timer;
     timer.setTimerType(Qt::PreciseTimer);
     std::chrono::steady_clock::time_point nextProcessPoll;
@@ -459,8 +460,10 @@ int main(int argc, char **argv)
     };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         auto sample = watcher.result();
-        history->record(sample.telemetry);
-        recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
+        auto readings = recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
+        readings.emplace(QStringLiteral("fan/1"), availableValue(sample.telemetry[legion::FanSpeed]));
+        readings.emplace(QStringLiteral("fan/2"), availableValue(sample.telemetry[legion::SecondFanSpeed]));
+        history->record(sample.telemetry, std::move(readings), sample.sampledAt);
         if (sample.processesSampled) {
             recordProcessHistory(processHistory, sample.sampledAt, sample.system);
             processes->updateReadings(sample.system);
@@ -519,6 +522,9 @@ int main(int argc, char **argv)
                     sample.indicators = legion::simulateIndicators(currentTick, scenario);
                     sample.system = legion::simulateSystem(currentTick, scenario);
                 } else {
+                    if (lastTelemetry && (sample.sampledAt < lastTelemetry || sample.sampledAt - lastTelemetry > 8000))
+                        linuxTelemetry = legion::LinuxTelemetry{};
+                    lastTelemetry = sample.sampledAt;
                     sample.system = systemMonitor.sample(processSampling);
                     sampleWifiMetadata(sample.system);
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);

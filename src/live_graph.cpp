@@ -14,6 +14,7 @@
 #include <QPainterPath>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -60,6 +61,27 @@ void LiveHistory::record(qint64 time, const Readings &readings)
         it = points.empty() ? data_.erase(it) : std::next(it);
     }
     latest_ = time;
+}
+
+void LiveHistory::restore(const std::map<QString, Points> &stored)
+{
+    for (const auto &[key, points] : stored)
+        if (!points.empty())
+            latest_ = std::max(latest_, points.back().time);
+    for (const auto &[key, points] : stored) {
+        auto &live = data_[key];
+        const qint64 start = live.empty() ? latest_ + 1 : live.front().time;
+        const auto first = std::ranges::lower_bound(points, latest_ - retention, {}, &Point::time);
+        const auto end = std::ranges::lower_bound(first, points.end(), start, {}, &Point::time);
+        live.insert(live.begin(), first, end);
+    }
+}
+
+void LiveHistory::replaceSeries(QString key, Points points, qint64 latest)
+{
+    data_.clear();
+    data_.emplace(std::move(key), std::move(points));
+    latest_ = latest;
 }
 
 const LiveHistory::Points &LiveHistory::points(const QString &key) const
@@ -474,7 +496,8 @@ void LiveGraph::updateLegend()
     for (std::size_t i = 0; i < series_.size(); ++i) {
         const auto &points = history_.points(keys_.value(qsizetype(i)));
         const auto point = std::ranges::lower_bound(points, when, {}, &LiveHistory::Point::time);
-        const auto value = point != points.end() && point->time == when ? point->value : legion::Value{};
+        const auto value = !hovered_ && useLatestRecordedValue_ && !points.empty() ? points.back().value
+            : point != points.end() && point->time == when ? point->value : legion::Value{};
         legends_[i]->setText(tr("%1  ·  %2").arg(series_[i].name, displayMetric(value, series_[i].unit)));
         if (dial_ && i == 0) {
             if (hovered_)
@@ -496,6 +519,15 @@ void LiveGraph::setMinimumCeiling(double value)
 void LiveGraph::setTimeRangeIndex(int index)
 {
     range_->setCurrentIndex(index);
+}
+
+void LiveGraph::setTimeSpan(qint64 milliseconds)
+{
+    const QSignalBlocker blocked(range_);
+    range_->clear();
+    range_->addItem(formatSeconds(milliseconds / 1000), milliseconds);
+    hovered_.reset();
+    refresh();
 }
 
 void configureLiveTimeRanges(QComboBox &range)

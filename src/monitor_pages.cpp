@@ -137,7 +137,7 @@ QString processKey(legion::ProcessId id)
     return QStringLiteral("pid/%1/%2").arg(id.pid).arg(id.startTicks);
 }
 
-void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
+LiveHistory::Readings recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
                           const legion::Indicators &indicators, const legion::SystemSample &system)
 {
     LiveHistory::Readings readings{
@@ -173,6 +173,7 @@ void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snaps
     readings.emplace("disk/total/read", completeRead ? legion::Value{totalRead / MiB} : legion::Value{});
     readings.emplace("disk/total/write", completeWrite ? legion::Value{totalWrite / MiB} : legion::Value{});
     history.record(time, readings);
+    return readings;
 }
 
 void recordProcessHistory(LiveHistory &history, qint64 time, const legion::SystemSample &system)

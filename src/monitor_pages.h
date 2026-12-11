@@ -19,7 +19,7 @@ class ReadingBar;
 QString monitorKey(const char *category, const std::string &device, const char *metric);
 QString processKey(legion::ProcessId id);
 void recordProcessHistory(LiveHistory &history, qint64 time, const legion::SystemSample &system);
-void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
+LiveHistory::Readings recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snapshot &snapshot,
                           const legion::Indicators &indicators, const legion::SystemSample &system);
 
 class MonitorPage : public QScrollArea {

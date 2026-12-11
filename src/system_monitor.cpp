@@ -202,7 +202,10 @@ SignalResult signalProcess(ProcessId id, ProcessSignal action)
 #endif
 }
 
-SystemMonitor::SystemMonitor(fs::path root) : root_(std::move(root)) {}
+SystemMonitor::SystemMonitor(fs::path root)
+    : root_(std::move(root)), bootId_(readLine(root_ / "proc/sys/kernel/random/boot_id"))
+{
+}
 
 SystemSample SystemMonitor::sample(ProcessSampling processes)
 {
@@ -406,8 +409,8 @@ SystemSample SystemMonitor::sample(ProcessSampling processes)
                           signals.contains(name);
         if (!wifi && !fs::exists(path / "device", ec))
             return;
-        const auto key = std::to_string(*index) + "/" + readLine(path / "address");
-        const auto delta = rates("net/" + key, {readNumber<std::uint64_t>(path / "statistics/rx_bytes"),
+        const auto key = name + "/" + readLine(path / "address");
+        const auto delta = rates("net/" + std::to_string(*index) + "/" + key, {readNumber<std::uint64_t>(path / "statistics/rx_bytes"),
                                                readNumber<std::uint64_t>(path / "statistics/tx_bytes")});
         NetworkSample device{key, name, readLine(path / "operstate"), wifi, delta[0], delta[1], {}, {}, {}};
         if (wifi) {
@@ -437,11 +440,15 @@ SystemSample SystemMonitor::sample(ProcessSampling processes)
         std::ifstream file(path / "stat");
         std::uint64_t reads, writes, readSectors, writeSectors, active, ignored;
         const auto name = path.filename().string();
-        const auto key = readLine(path / "dev") + "/" + name + "/" + readLine(path / "diskseq");
+        const auto counterKey = readLine(path / "dev") + "/" + name + "/" + readLine(path / "diskseq");
+        const auto hardwareId = readLine(path / "wwid");
+        // A kernel disk sequence is local to a boot. Avoid linking reused ids after reboot.
+        const auto key = "device/" + name + "/" + (hardwareId.empty()
+            ? bootId_ + "/" + counterKey : hardwareId);
         DriveSample drive{key, name, readLine(path / "device/model"), {}, {}, {}, {}, {}};
         if (file >> reads >> ignored >> readSectors >> ignored >> writes >> ignored >> writeSectors
                  >> ignored >> ignored >> active) {
-            const auto delta = rates("disk/" + key, {readSectors, writeSectors, reads, writes, active});
+            const auto delta = rates("disk/" + counterKey, {readSectors, writeSectors, reads, writes, active});
             if (delta[0])
                 drive.readBytes = *delta[0] * 512;
             if (delta[1])
