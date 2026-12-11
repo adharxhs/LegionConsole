@@ -75,16 +75,20 @@ struct SystemSample {
     bool processesAvailable = false;
 };
 
+enum class ProcessSampling { Paused, Deferred, Active };
+
 class SystemMonitor {
 public:
     explicit SystemMonitor(std::filesystem::path root = "/");
-    SystemSample sample();
+    SystemSample sample(ProcessSampling processes = ProcessSampling::Active);
 
 private:
     using Counters = std::array<Counter, 5>;
     std::filesystem::path root_;
     double lastSeconds_ = 0;
+    double lastProcessSeconds_ = 0;
     std::map<std::string, Counters> previous_;
+    std::map<std::string, Counters> previousProcesses_;
     std::map<unsigned, std::string> usernames_;
 };
 

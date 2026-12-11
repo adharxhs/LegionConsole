@@ -495,7 +495,8 @@ void FanPage::recordReadings(qint64 timestamp, const legion::Snapshot &snapshot)
 {
     history_.record(timestamp, {{profile_ + "/fan1", availableValue(snapshot[legion::FanSpeed])},
                                {profile_ + "/fan2", availableValue(snapshot[legion::SecondFanSpeed])}});
-    speedHistory_->refresh();
+    if (isVisible())
+        speedHistory_->refresh();
 }
 
 void FanPage::loadCurve()

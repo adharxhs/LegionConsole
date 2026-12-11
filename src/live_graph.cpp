@@ -21,7 +21,6 @@
 
 namespace {
 constexpr qint64 retention = 300000;
-constexpr qint64 maxGap = 4000;
 
 QString axisValue(double value)
 {
@@ -54,7 +53,7 @@ void LiveHistory::record(qint64 time, const Readings &readings)
     for (auto it = data_.begin(); it != data_.end();) {
         auto &points = it->second;
         if (!points.empty() && points.back().time == latest_ && latest_ != time &&
-            points.back().value && time - latest_ <= maxGap && !readings.contains(it->first))
+            points.back().value && time - latest_ <= maximumGap_ && !readings.contains(it->first))
             points.push_back({time, {}});
         while (!points.empty() && (points.front().time < time - retention || points.size() > 360))
             points.pop_front();
@@ -227,7 +226,7 @@ protected:
                 }
                 const auto fraction = (*point.value - axis.minimum) / (axis.maximum - axis.minimum);
                 const QPointF at(xAt(point.time), area.bottom() - area.height() * fraction);
-                if (previous && point.time - *previous <= maxGap) {
+                if (previous && point.time - *previous <= graph_.history_.maximumGap()) {
                     trace.lineTo(at);
                 } else {
                     trace.moveTo(at);

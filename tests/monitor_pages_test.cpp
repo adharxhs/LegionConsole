@@ -374,8 +374,7 @@ private slots:
         ProcessPage page(history, true);
         page.resize(760, 700);
         const auto sample = legion::simulateSystem(7, legion::Scenario::Normal);
-        const auto snapshot = legion::simulate(7, legion::Scenario::Normal);
-        recordMonitorHistory(history, QDateTime::currentMSecsSinceEpoch(), snapshot, {}, sample);
+        recordProcessHistory(history, QDateTime::currentMSecsSinceEpoch(), sample);
         page.updateReadings(sample);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));

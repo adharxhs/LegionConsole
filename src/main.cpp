@@ -43,6 +43,7 @@
 #include <QSessionManager>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QStackedWidget>
 #include <QSettings>
 #include <QSysInfo>
 #include <QThread>
@@ -57,6 +58,8 @@
 namespace {
 
 constexpr auto telemetryInterval = std::chrono::seconds(1);
+constexpr auto backgroundInterval = std::chrono::seconds(5);
+constexpr auto processInterval = std::chrono::seconds(2);
 constexpr auto powerInterval = std::chrono::seconds(10);
 
 QString readIdentity(const QString &name)
@@ -103,6 +106,7 @@ struct DashboardSample {
     legion::Indicators indicators;
     legion::SystemSample system;
     qint64 sampledAt = 0;
+    bool processesSampled = false;
 };
 
 QDBusMessage hardwareCall(const QString &method)
@@ -264,7 +268,8 @@ int main(int argc, char **argv)
     });
 
     QSettings settings(QDir(dataDirectory).filePath("settings.ini"), QSettings::IniFormat);
-    LiveHistory monitorHistory;
+    LiveHistory monitorHistory(8000);
+    LiveHistory processHistory;
     QMainWindow window;
     window.setWindowTitle(app.applicationName());
     window.setMinimumSize(650, 480);
@@ -277,7 +282,7 @@ int main(int argc, char **argv)
     auto *cpu = new CpuPage(monitorHistory);
     auto *memory = new MemoryPage(monitorHistory);
     auto *graphics = new GraphicsPage(monitorHistory);
-    auto *processes = new ProcessPage(monitorHistory, simulated);
+    auto *processes = new ProcessPage(processHistory, simulated);
     auto *network = new NetworkMonitorPage(monitorHistory, simulated);
     auto *storage = new StoragePage(monitorHistory, simulated);
     navigation->addPage(cpu, QObject::tr("CPU"), "cpu");
@@ -397,6 +402,10 @@ int main(int argc, char **argv)
     legion::LinuxTelemetry linuxTelemetry;
     legion::SystemMonitor systemMonitor;
     unsigned tick = 0;
+    QTimer timer;
+    timer.setTimerType(Qt::PreciseTimer);
+    std::chrono::steady_clock::time_point nextProcessPoll;
+    std::optional<DashboardSample> latest;
     QFutureWatcher<DashboardSample> watcher;
     bool polling = false;
     bool simulatedConservation = true;
@@ -430,16 +439,32 @@ int main(int argc, char **argv)
             button->setToolTip(available ? QString() : conservationMessage(power.capability));
         }
     };
+    const auto applyVisibleReadings = [&](const DashboardSample &sample) {
+        if (dashboard->isVisible())
+            dashboard->updateReadings(sample.telemetry, sample.indicators);
+        if (cpu->isVisible())
+            cpu->updateReadings(sample.telemetry, sample.indicators, sample.system);
+        if (memory->isVisible())
+            memory->updateReadings(sample.indicators, sample.system);
+        if (network->isVisible())
+            network->updateReadings(sample.system);
+        if (storage->isVisible())
+            storage->updateReadings(sample.system);
+        if (batteryPage->isVisible())
+            batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
+        if (performance->isVisible())
+            performance->updateReadings(sample.indicators);
+        if (graphics->isVisible())
+            graphics->updateReadings(sample.indicators);
+    };
     QObject::connect(&watcher, &QFutureWatcherBase::finished, dashboard, [&] {
         auto sample = watcher.result();
         history->record(sample.telemetry);
         recordMonitorHistory(monitorHistory, sample.sampledAt, sample.telemetry, sample.indicators, sample.system);
-        cpu->updateReadings(sample.telemetry, sample.indicators, sample.system);
-        memory->updateReadings(sample.indicators, sample.system);
-        if (window.isVisible())
+        if (sample.processesSampled) {
+            recordProcessHistory(processHistory, sample.sampledAt, sample.system);
             processes->updateReadings(sample.system);
-        network->updateReadings(sample.system);
-        storage->updateReadings(sample.system);
+        }
         if (sample.power && sample.powerRevision == powerRevision) {
             power = *sample.power;
             if (simulated && !power.profileChoices.isEmpty()) power.profile = simulatedProfile;
@@ -457,12 +482,13 @@ int main(int argc, char **argv)
         for (std::size_t fan = 0; fan < curveCeilings.size(); ++fan)
             if (!sample.indicators.fanMax[fan] && curveCeilings[fan])
                 sample.indicators.fanMax[fan] = *curveCeilings[fan];
-        dashboard->updateReadings(sample.telemetry, sample.indicators);
-        batteryPage->updateReadings(sample.telemetry, sample.indicators.battery);
-        performance->updateReadings(sample.indicators);
-        graphics->updateReadings(sample.indicators);
+        latest = std::move(sample);
+        applyVisibleReadings(*latest);
     });
     const auto refresh = [&] {
+        const auto interval = window.isVisible() && !window.isMinimized() ? telemetryInterval : backgroundInterval;
+        if (timer.intervalAsDuration() != interval)
+            timer.setInterval(interval);
         if (!polling) {
             polling = true;
             const auto now = std::chrono::steady_clock::now();
@@ -471,21 +497,32 @@ int main(int argc, char **argv)
                 lastPowerPoll = now;
             const bool simulatedMode = simulatedConservation;
             const auto revision = powerRevision;
-            const bool processGpu = processes->isVisible();
-            watcher.setFuture(QtConcurrent::run([&, readPower, simulatedMode, revision, processGpu] {
+            auto processSampling = legion::ProcessSampling::Paused;
+            if (processes->isVisible() && !window.isMinimized()) {
+                if (now >= nextProcessPoll) {
+                    processSampling = legion::ProcessSampling::Active;
+                    nextProcessPoll = now + processInterval;
+                } else {
+                    processSampling = legion::ProcessSampling::Deferred;
+                }
+            } else {
+                nextProcessPoll = {};
+            }
+            watcher.setFuture(QtConcurrent::run([&, readPower, simulatedMode, revision, processSampling] {
                 const auto currentTick = tick++;
                 DashboardSample sample;
                 sample.powerRevision = revision;
+                sample.processesSampled = processSampling == legion::ProcessSampling::Active;
                 sample.sampledAt = QDateTime::currentMSecsSinceEpoch();
                 if (simulated) {
                     sample.telemetry = legion::simulate(currentTick, scenario);
                     sample.indicators = legion::simulateIndicators(currentTick, scenario);
                     sample.system = legion::simulateSystem(currentTick, scenario);
                 } else {
-                    sample.system = systemMonitor.sample();
+                    sample.system = systemMonitor.sample(processSampling);
                     sampleWifiMetadata(sample.system);
                     sample.telemetry = linuxTelemetry.sample(&sample.indicators);
-                    legion::sampleActiveNvidia(sample.indicators, processGpu ? &sample.system.processes : nullptr);
+                    legion::sampleActiveNvidia(sample.indicators, sample.processesSampled ? &sample.system.processes : nullptr);
                 }
                 legion::samplePrimaryGpu(sample.telemetry, sample.indicators);
                 if (readPower)
@@ -569,10 +606,16 @@ int main(int argc, char **argv)
     QObject::connect(fans->customModeButton(), &QPushButton::clicked, fans, [&] {
         changeProfile(QStringLiteral("custom"));
     });
-    QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, dashboard, refresh);
-    refresh();
-    timer.start(telemetryInterval);
+    auto *pages = navigation->findChild<QStackedWidget *>();
+    QObject::connect(pages, &QStackedWidget::currentChanged, &window, [&] {
+        if (latest)
+            applyVisibleReadings(*latest);
+        if (processes->isVisible()) {
+            nextProcessPoll = {};
+            refresh();
+        }
+    });
     window.resize(1120, 760);
     if (!simulated)
         window.restoreGeometry(settings.value("window/geometry").toByteArray());
@@ -588,6 +631,9 @@ int main(int argc, char **argv)
         window.show();
         window.raise();
         window.activateWindow();
+        if (latest)
+            applyVisibleReadings(*latest);
+        refresh();
     };
     QObject::connect(&activationServer, &QLocalServer::newConnection, &window, [&] {
         while (auto *connection = activationServer.nextPendingConnection())
@@ -599,6 +645,8 @@ int main(int argc, char **argv)
 
     if (!parser.isSet(background) && !app.isSessionRestored())
         showWindow();
+    refresh();
+    timer.start();
     const int result = app.exec();
     timer.stop();
     watcher.waitForFinished();

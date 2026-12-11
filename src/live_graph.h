@@ -19,6 +19,8 @@ public:
     struct Point { qint64 time; legion::Value value; };
     using Readings = std::map<QString, legion::Value>;
     using Points = std::deque<Point>;
+    explicit LiveHistory(qint64 maximumGap = 4000) : maximumGap_(maximumGap) {}
+    qint64 maximumGap() const { return maximumGap_; }
     void record(qint64 time, const Readings &readings);
     const Points &points(const QString &key) const;
     qint64 latestTime() const { return latest_; }
@@ -26,6 +28,7 @@ public:
 private:
     std::map<QString, Points> data_;
     qint64 latest_ = 0;
+    qint64 maximumGap_;
 };
 
 QString displayMetric(legion::Value value, const QString &unit);

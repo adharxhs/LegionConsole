@@ -204,19 +204,27 @@ SignalResult signalProcess(ProcessId id, ProcessSignal action)
 
 SystemMonitor::SystemMonitor(fs::path root) : root_(std::move(root)) {}
 
-SystemSample SystemMonitor::sample()
+SystemSample SystemMonitor::sample(ProcessSampling processes)
 {
     struct timespec time {};
     clock_gettime(CLOCK_BOOTTIME, &time);
     const double now = double(time.tv_sec) + time.tv_nsec / 1e9;
     const double elapsed = now - std::exchange(lastSeconds_, now);
-    std::map<std::string, Counters> counters;
+    const bool collectProcesses = processes == ProcessSampling::Active;
+    if (processes == ProcessSampling::Paused) {
+        previousProcesses_.clear();
+        lastProcessSeconds_ = 0;
+    }
+    const double processElapsed = collectProcesses ? now - std::exchange(lastProcessSeconds_, now) : 0;
+    std::map<std::string, Counters> counters, processCounters;
     const auto rates = [&](std::string key, const Counters &values) {
         std::array<Value, 5> result{};
-        if (const auto it = previous_.find(key); it != previous_.end())
+        const bool process = key.starts_with("pid/");
+        const auto &previous = process ? previousProcesses_ : previous_;
+        if (const auto it = previous.find(key); it != previous.end())
             for (std::size_t i = 0; i < values.size(); ++i)
-                result[i] = counterRate(it->second[i], values[i], elapsed);
-        counters.emplace(std::move(key), values);
+                result[i] = counterRate(it->second[i], values[i], process ? processElapsed : elapsed);
+        (process ? processCounters : counters).emplace(std::move(key), values);
         return result;
     };
 
@@ -264,111 +272,114 @@ SystemSample SystemMonitor::sample()
             sample.coreClockMHz[*id] = *khz / 1000.0;
     });
 
-    std::set<std::string> activeDrmNodes;
-    visit(root_ / "sys/class/drm", [&](const auto &entry) {
-        const auto node = entry.path().filename().string();
-        if (node.find('-') != std::string::npos || !(node.starts_with("card") || node.starts_with("renderD")))
-            return;
-        const auto device = entry.path() / "device";
-        const auto runtime = readLine(device / "power/runtime_status");
-        const auto vendor = readLine(device / "vendor");
-        if (runtime == "active" || (runtime == "unsupported" && vendor != "0x10de"))
-            activeDrmNodes.insert("/dev/dri/" + node);
-    });
-    const auto clockTicks = sysconf(_SC_CLK_TCK);
-    const auto pageBytes = sysconf(_SC_PAGESIZE);
-    sample.processesAvailable = visit(root_ / "proc", [&](const auto &entry) {
-        if (!number<int>(entry.path().filename().string()))
-            return;
-        const auto process = readStat(entry.path());
-        if (!process)
-            return;
-        const auto &id = process->id;
-        const auto key = "pid/" + std::to_string(id.pid) + "/" + std::to_string(id.startTicks);
-        ProcessSample row{id, process->parent, process->name, {}, {}, {}, {}, {}};
-        if (const auto uid = effectiveUid(entry.path())) {
-            const auto [it, inserted] = usernames_.try_emplace(*uid, std::to_string(*uid));
-            if (inserted) {
-                struct passwd pwd {};
-                struct passwd *user = nullptr;
-                std::array<char, 16384> buffer;
-                if (getpwuid_r(*uid, &pwd, buffer.data(), buffer.size(), &user) == 0 && user)
-                    it->second = user->pw_name;
+    if (collectProcesses) {
+        std::set<std::string> activeDrmNodes;
+        visit(root_ / "sys/class/drm", [&](const auto &entry) {
+            const auto node = entry.path().filename().string();
+            if (node.find('-') != std::string::npos || !(node.starts_with("card") || node.starts_with("renderD")))
+                return;
+            const auto device = entry.path() / "device";
+            const auto runtime = readLine(device / "power/runtime_status");
+            const auto vendor = readLine(device / "vendor");
+            if (runtime == "active" || (runtime == "unsupported" && vendor != "0x10de"))
+                activeDrmNodes.insert("/dev/dri/" + node);
+        });
+        const auto clockTicks = sysconf(_SC_CLK_TCK);
+        const auto pageBytes = sysconf(_SC_PAGESIZE);
+        sample.processesAvailable = visit(root_ / "proc", [&](const auto &entry) {
+            if (!number<int>(entry.path().filename().string()))
+                return;
+            const auto process = readStat(entry.path());
+            if (!process)
+                return;
+            const auto &id = process->id;
+            const auto key = "pid/" + std::to_string(id.pid) + "/" + std::to_string(id.startTicks);
+            ProcessSample row{id, process->parent, process->name, {}, {}, {}, {}, {}};
+            if (const auto uid = effectiveUid(entry.path())) {
+                const auto [it, inserted] = usernames_.try_emplace(*uid, std::to_string(*uid));
+                if (inserted) {
+                    struct passwd pwd {};
+                    struct passwd *user = nullptr;
+                    std::array<char, 16384> buffer;
+                    if (getpwuid_r(*uid, &pwd, buffer.data(), buffer.size(), &user) == 0 && user)
+                        it->second = user->pw_name;
+                }
+                row.user = it->second;
             }
-            row.user = it->second;
-        }
-        Counter readBytes, writeBytes;
-        std::ifstream io(entry.path() / "io");
-        for (std::string label; io >> label;) {
-            std::uint64_t value;
-            if (!(io >> value))
-                break;
-            if (label == "read_bytes:")
-                readBytes = value;
-            if (label == "write_bytes:")
-                writeBytes = value;
-        }
+            Counter readBytes, writeBytes;
+            std::ifstream io(entry.path() / "io");
+            for (std::string label; io >> label;) {
+                std::uint64_t value;
+                if (!(io >> value))
+                    break;
+                if (label == "read_bytes:")
+                    readBytes = value;
+                if (label == "write_bytes:")
+                    writeBytes = value;
+            }
 
-        // Drivers can report per-client engine time via DRM fdinfo. The same
-        // client may appear under multiple descriptors in a process.
-        std::set<std::string> clients;
-        std::map<std::string, double> deviceEngines;
-        if (!activeDrmNodes.empty()) {
-            visit(entry.path() / "fd", [&](const auto &fd) {
-                std::error_code error;
-                const auto node = fs::read_symlink(fd.path(), error);
-                if (!activeDrmNodes.contains(node.string()))
-                    return;
+            // Drivers can report per-client engine time via DRM fdinfo. The same
+            // client may appear under multiple descriptors in a process.
+            std::set<std::string> clients;
+            std::map<std::string, double> deviceEngines;
+            if (!activeDrmNodes.empty()) {
+                visit(entry.path() / "fd", [&](const auto &fd) {
+                    std::error_code error;
+                    const auto node = fs::read_symlink(fd.path(), error);
+                    if (!activeDrmNodes.contains(node.string()))
+                        return;
 
-                std::ifstream info(entry.path() / "fdinfo" / fd.path().filename());
-                std::string client, device;
-                std::map<std::string, std::uint64_t> engines, capacity;
-                for (std::string detail; std::getline(info, detail);) {
-                    const auto separator = detail.find(':');
-                    if (separator == std::string::npos || !detail.starts_with("drm-"))
-                        continue;
-                    std::istringstream value(detail.substr(separator + 1));
-                    const auto field = detail.substr(0, separator);
-                    if (field == "drm-client-id")
-                        value >> client;
-                    else if (field == "drm-pdev")
-                        value >> device;
-                    else if (field.starts_with("drm-engine-capacity-")) {
-                        std::uint64_t count;
-                        if (value >> count && count)
-                            capacity.emplace(field.substr(20), count);
-                    } else if (field.starts_with("drm-engine-")) {
-                        std::uint64_t ns;
-                        std::string unit;
-                        if (value >> ns >> unit && unit == "ns")
-                            engines.emplace(field.substr(11), ns);
+                    std::ifstream info(entry.path() / "fdinfo" / fd.path().filename());
+                    std::string client, device;
+                    std::map<std::string, std::uint64_t> engines, capacity;
+                    for (std::string detail; std::getline(info, detail);) {
+                        const auto separator = detail.find(':');
+                        if (separator == std::string::npos || !detail.starts_with("drm-"))
+                            continue;
+                        std::istringstream value(detail.substr(separator + 1));
+                        const auto field = detail.substr(0, separator);
+                        if (field == "drm-client-id")
+                            value >> client;
+                        else if (field == "drm-pdev")
+                            value >> device;
+                        else if (field.starts_with("drm-engine-capacity-")) {
+                            std::uint64_t count;
+                            if (value >> count && count)
+                                capacity.emplace(field.substr(20), count);
+                        } else if (field.starts_with("drm-engine-")) {
+                            std::uint64_t ns;
+                            std::string unit;
+                            if (value >> ns >> unit && unit == "ns")
+                                engines.emplace(field.substr(11), ns);
+                        }
                     }
-                }
-                if (client.empty() || device.empty() || !clients.insert(device + "/" + client).second)
-                    return;
-                for (const auto &[engine, ns] : engines) {
-                    const auto rate = rates(key + "/" + device + "/" + client + "/" + engine, {ns})[0];
-                    if (rate) {
-                        const auto count = capacity.contains(engine) ? capacity.at(engine) : 1;
-                        deviceEngines[device + "/" + engine] += *rate / (1e7 * count);
+                    if (client.empty() || device.empty() || !clients.insert(device + "/" + client).second)
+                        return;
+                    for (const auto &[engine, ns] : engines) {
+                        const auto rate = rates(key + "/" + device + "/" + client + "/" + engine, {ns})[0];
+                        if (rate) {
+                            const auto count = capacity.contains(engine) ? capacity.at(engine) : 1;
+                            deviceEngines[device + "/" + engine] += *rate / (1e7 * count);
+                        }
                     }
-                }
-            });
-        }
-        const auto confirmed = readStat(entry.path());
-        if (!confirmed || confirmed->id != id)
-            return;
-        const auto delta = rates(key, {process->cpuTicks, readBytes, writeBytes});
-        if (delta[0] && clockTicks > 0)
-            row.cpuPercent = *delta[0] * 100 / clockTicks;
-        if (pageBytes > 0 && process->residentPages >= 0)
-            row.memoryBytes = double(process->residentPages) * pageBytes;
-        if (delta[1] && delta[2])
-            row.diskBytes = *delta[1] + *delta[2];
-        for (const auto &[engine, usage] : deviceEngines)
-            row.gpuPercent = std::max(row.gpuPercent.value_or(0), std::min(100.0, usage));
-        sample.processes.push_back(std::move(row));
-    });
+                });
+            }
+            const auto confirmed = readStat(entry.path());
+            if (!confirmed || confirmed->id != id)
+                return;
+            const auto delta = rates(key, {process->cpuTicks, readBytes, writeBytes});
+            if (delta[0] && clockTicks > 0)
+                row.cpuPercent = *delta[0] * 100 / clockTicks;
+            if (pageBytes > 0 && process->residentPages >= 0)
+                row.memoryBytes = double(process->residentPages) * pageBytes;
+            if (delta[1] && delta[2])
+                row.diskBytes = *delta[1] + *delta[2];
+            for (const auto &[engine, usage] : deviceEngines)
+                row.gpuPercent = std::max(row.gpuPercent.value_or(0), std::min(100.0, usage));
+            sample.processes.push_back(std::move(row));
+        });
+        previousProcesses_ = std::move(processCounters);
+    }
 
     std::ifstream wireless(root_ / "proc/net/wireless");
     std::map<std::string, double> signals;

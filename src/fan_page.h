@@ -58,7 +58,7 @@ private:
     QString capability_;
     QString fanCondition_;
     void syncModeView();
-    LiveHistory history_;
+    LiveHistory history_{8000};
     LiveGraph *speedHistory_;
     QLabel *modeStatus_;
     QPushButton *switchCustom_;

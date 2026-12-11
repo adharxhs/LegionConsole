@@ -59,6 +59,15 @@ void verifyDeviceCounters()
     const auto reset = monitor.sample();
     check(!reset.drives.front().readBytes && !reset.networks.front().download,
           "Reset rates on device reattachment or counter reset");
+    write("proc/45/stat", "45 (fixture) S 12 0 0 0 0 0 0 0 0 0 25 18 0 0 0 0 0 0 987 0 19");
+    write("proc/45/io", "read_bytes: 100\nwrite_bytes: 100\n");
+    check(monitor.sample(ProcessSampling::Paused).processes.empty(), "Do not scan processes while paused");
+    check(!monitor.sample().processes.front().cpuPercent, "Need two process samples for a rate");
+    check(monitor.sample(ProcessSampling::Deferred).processes.empty(), "Skip process scan between deadlines");
+    write("proc/45/io", "read_bytes: 200\nwrite_bytes: 100\n");
+    check(monitor.sample().processes.front().diskBytes > 0, "Keep the process baseline across deferred samples");
+    monitor.sample(ProcessSampling::Paused);
+    check(!monitor.sample().processes.front().diskBytes, "Discard the process baseline when paused");
     std::filesystem::remove_all(root);
 }
 

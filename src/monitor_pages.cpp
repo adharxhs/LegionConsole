@@ -172,6 +172,12 @@ void recordMonitorHistory(LiveHistory &history, qint64 time, const legion::Snaps
     }
     readings.emplace("disk/total/read", completeRead ? legion::Value{totalRead / MiB} : legion::Value{});
     readings.emplace("disk/total/write", completeWrite ? legion::Value{totalWrite / MiB} : legion::Value{});
+    history.record(time, readings);
+}
+
+void recordProcessHistory(LiveHistory &history, qint64 time, const legion::SystemSample &system)
+{
+    LiveHistory::Readings readings;
     for (const auto &process : system.processes) {
         const auto key = processKey(process.id);
         readings.emplace(key + "/cpu", process.cpuPercent);
