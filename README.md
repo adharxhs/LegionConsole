@@ -1,6 +1,6 @@
 # Legion Console
 
-Legion Console is a Linux system monitor and hardware control utility for Lenovo Legion and LOQ laptops. Standard system monitoring works without LenovoLegionLinux. Hardware controls depend on the model, BIOS, driver, and desktop session. The primary test system is a Lenovo LOQ 15ARP9 (83JC) with BIOS PQCN26WW running Fedora KDE.
+Legion Console is a Linux system monitor and hardware control utility for Lenovo Legion and LOQ laptops. The primary test system is a Lenovo LOQ 15ARP9 (83JC) with BIOS PQCN26WW running Fedora KDE.
 
 ## What it does
 
@@ -8,11 +8,17 @@ Legion Console is a Linux system monitor and hardware control utility for Lenovo
 - **Control supported hardware.** Switch power profiles, manage battery conservation, and edit the shared Custom fan curve on supported hardware. Display brightness, keyboard backlight, audio, and Wi-Fi use the available desktop services.
 - **Review recent activity.** Collect telemetry in the background and inspect or export up to 24 hours of recordings. Check a selected drive's SMART health on demand.
 
-## Get started
+## Release 0.2.0
 
-Open **Legion Console** from the application menu after installing the Fedora RPM. The installed launcher starts background collection at desktop login. Open the window to view recent readings or press **Ctrl+Q** to stop collection for the session.
+The Fedora 45 x86-64 package is `legion-console-0.2.0-23.fc45.x86_64.rpm`. The application version is **0.2.0** and **23** is the RPM build number. See the [installation guide](docs/installation.md#fedora-rpm) and [changelog](CHANGELOG.md#020).
 
-To build and try simulated data on Fedora:
+After installing the RPM, open **Legion Console** from the application menu. Background collection starts at desktop login. Press **Ctrl+Q** to stop collection for the session.
+
+## LenovoLegionLinux
+
+Standard system monitoring works without LenovoLegionLinux. Install the driver separately to use supported Lenovo controls such as battery conservation, power profiles, and Custom fan curves. Available controls depend on the laptop model, BIOS, and driver. [Upstream LenovoLegionLinux project](https://github.com/johnfanv2/LenovoLegionLinux) · [Legion Console hardware compatibility](docs/compatibility.md#lenovo-hardware-controls)
+
+## Build and try the simulator
 
 ```sh
 sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg
