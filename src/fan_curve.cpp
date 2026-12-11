@@ -487,7 +487,7 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
     } else if (changeTemperature && !setTemperature(0, 0, false)) {
         return wrote ? "partial-application" : "write-rejected";
     }
-    if (!wrote)
+    if (!wrote && !firstTarget)
         return "confirmed";
 
     const auto matches = [&] {
@@ -502,6 +502,8 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         }
         return true;
     };
+    if (!wrote)
+        return matches() ? "confirmed" : "curve-changed";
     for (int attempt = 0; attempt < 10; ++attempt) {
         if (matches())
             return "confirmed";

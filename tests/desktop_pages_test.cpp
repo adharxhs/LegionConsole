@@ -129,10 +129,11 @@ private slots:
         const int newTarget = visible.front()->value() == 20 ? 21 : 20;
         visible.front()->setValue(newTarget);
         QCOMPARE(target->value(), newTarget * 100);
+        const int hotterTarget = visible[5]->value();
         visible[3]->setValue(41);
         QCOMPARE(target->value(), 4100);
         QCOMPARE(target->maximum(), 4200);
-        QCOMPARE(visible[5]->value(), 41);
+        QCOMPARE(visible[5]->value(), std::max(hotterTarget, 41));
         QCOMPARE(visible.back()->value(), 42);
         const auto captures = qEnvironmentVariable("LEGION_MONITOR_TEST_CAPTURES");
         if (!captures.isEmpty() && QDir().mkpath(captures)) {

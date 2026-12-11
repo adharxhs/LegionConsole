@@ -331,6 +331,8 @@ private slots:
                      legion::FanTarget{0, 0, 85, 45, 2000}), "curve-changed");
         set(hwmon + "pwm2_auto_point1_pwm", "51\n");
         QCOMPARE(legion::setSharedFanCurve(45, 45, raiseTargets, path, true,
+                     legion::FanTarget{0, 0, 86, 45, 3400}), "curve-changed");
+        QCOMPARE(legion::setSharedFanCurve(45, 45, raiseTargets, path, true,
                      legion::FanTarget{0, 0, 86, 45, 2000}), "confirmed");
         const auto firstEdited = legion::readFanCurve(path);
         QCOMPARE(firstEdited[0].rpm[0], std::optional(2000));
