@@ -10,7 +10,7 @@ Legion Console is a Linux system monitor and hardware control utility for Lenovo
 
 ## Release 0.2.0
 
-The Fedora 45 x86-64 package is `legion-console-0.2.0-23.fc45.x86_64.rpm`. The application version is **0.2.0** and **23** is the RPM build number. See the [installation guide](docs/installation.md#fedora-rpm) and [changelog](CHANGELOG.md#020).
+The Fedora 45 x86-64 release file is `legion-console-0.2.0.rpm`. See the [installation guide](docs/installation.md#fedora-rpm) and [changelog](CHANGELOG.md#020).
 
 After installing the RPM, open **Legion Console** from the application menu. Background collection starts at desktop login. Press **Ctrl+Q** to stop collection for the session.
 

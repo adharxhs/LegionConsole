@@ -2,10 +2,10 @@
 
 ## Fedora RPM
 
-Install the RPM built for your Fedora release and architecture using DNF. For example, if you built version 0.2.0-23 on Fedora 45 for x86-64:
+Install the RPM built for your Fedora release and architecture using DNF. For Legion Console 0.2.0 on Fedora 45 x86-64, run these commands from the directory containing the RPM.
 
 ```sh
-sudo dnf install ./build/packages/legion-console-0.2.0-23.fc45.x86_64.rpm
+sudo dnf install ./legion-console-0.2.0.rpm
 rpm -q legion-console
 ```
 
