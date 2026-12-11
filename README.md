@@ -39,3 +39,11 @@ XDG_DATA_HOME="$sim_data" ./build/legion-console --simulate normal
 - [Contributing](CONTRIBUTING.md) describes change and review expectations.
 - [Verification](docs/verification.md) contains test commands and hardware smoke checks.
 - [Changelog](CHANGELOG.md) summarizes updates in the Fedora RPM builds.
+
+## Disclaimer and licensing
+
+Legion Console is developed independently of Lenovo. The Lenovo and Legion names identify the hardware this utility is designed to support.
+
+To the extent permitted by applicable law, Legion Console is provided as is, without warranty. Fan curve and power profile changes affect cooling and power behavior. Check the requirements for your laptop and BIOS before applying changes. [Hardware compatibility](docs/compatibility.md#lenovo-hardware-controls)
+
+This repository currently has no project-wide license file. The separately distributed LenovoLegionLinux driver has its own license. [LenovoLegionLinux license](https://github.com/johnfanv2/LenovoLegionLinux/blob/main/LICENSE)
