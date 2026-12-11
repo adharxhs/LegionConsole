@@ -321,13 +321,16 @@ std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points,
 
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
                                    const std::vector<FanTarget> &targets, const Path &root, bool spaced,
-                                   std::optional<FanTarget> firstTarget)
+                                   std::optional<FanTarget> firstTarget, std::vector<FanCurvePoint> *original,
+                                   const std::vector<FanCurvePoint> *expectedCurrent)
 {
     const auto capability = fanCurveCapability(root);
     if (capability != "available")
         return capability;
     const auto device = verifiedFanDevice(root);
     const auto before = readCurveAt(device, root);
+    if (expectedCurrent && before != *expectedCurrent)
+        return "curve-changed";
     if (before.size() < 3 || targets.size() != before.size() - 2)
         return "curve-changed";
     if (before.front().upper[0] != expectedTemperature)
@@ -397,6 +400,8 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         if (expected[point].pwm[0] != before[point].pwm[0])
             edits.push_back(edit);
     }
+    if (original)
+        *original = before;
     bool wrote = false;
     const auto writeSetting = [&](const Path &attribute, int from, int to, int limit) -> bool {
         if (from == to)
@@ -505,6 +510,51 @@ std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
     return "partial-application";
+}
+
+bool canRestoreSharedFanTargets(const std::vector<FanCurvePoint> &original,
+                                const std::vector<FanCurvePoint> &current)
+{
+    if (original.size() < 3 || original.size() != current.size() || original == current ||
+        !original.front().upper[0] || !fanTargetRange(original, 1, 0))
+        return false;
+    const auto temperatures = sharedFanTemperatures(original, *original.front().upper[0]);
+    const int maximum = loqStockFanCeilings[0];
+    if (temperatures.size() != original.size() || original.back().rpm[0] != maximum)
+        return false;
+    // Only recover RPM edits through the same shared write path. Asymmetric
+    // tables and changed thresholds cannot be restored by that operation.
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        const auto &before = original[i];
+        const auto &after = current[i];
+        if (before.pwm[0] != before.pwm[1] || before.rpm[0] != before.rpm[1] ||
+            !after.pwm[0] || !before.rpm[0] ||
+            *before.rpm[0] > maximum || before.upper != after.upper || before.lower != after.lower ||
+            (temperatures[i] == temperatures.back() && before.rpm[0] != maximum))
+            return false;
+        for (int sensor = 0; sensor < 2; ++sensor) {
+            if (i + 1 < original.size() && (before.upper[sensor] != temperatures[i] ||
+                !before.lower[sensor] || *before.lower[sensor] > temperatures[i] - 5))
+                return false;
+        }
+    }
+    return true;
+}
+
+std::string_view restoreSharedFanTargets(const std::vector<FanCurvePoint> &original,
+                                         const std::vector<FanCurvePoint> &current, const Path &root)
+{
+    if (!canRestoreSharedFanTargets(original, current))
+        return "recovery-unavailable";
+    const int temperature = *original.front().upper[0];
+    const FanTarget first{0, 0, *current.front().pwm[0], temperature, *original.front().rpm[0]};
+    std::vector<FanTarget> targets;
+    for (std::size_t i = 1; i + 1 < original.size(); ++i)
+        targets.push_back({int(i), 0, *current[i].pwm[0], *current[i].upper[0], *original[i].rpm[0]});
+    const auto result = setSharedFanCurve(temperature, temperature, targets, root, true, first, nullptr, &current);
+    if (result == "confirmed" && readCurveAt(verifiedFanDevice(root), root) != original)
+        return "partial-application";
+    return result;
 }
 
 std::string_view setFanTarget(const FanTarget &target, const Path &root)

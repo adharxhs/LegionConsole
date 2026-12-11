@@ -144,6 +144,20 @@ public slots:
                                    legion::FanTarget{0, 0, expectedPwm, expectedTemperature, rpm});
     }
 
+    Q_SCRIPTABLE QString RestorePreviousFanCurve()
+    {
+        const auto caller = calledFromDBus() ? message().service() : QString();
+        if (!recovery_ || recovery_->caller != caller)
+            return QStringLiteral("recovery-unavailable");
+        return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"),
+                         [this, caller] {
+            if (!recovery_ || recovery_->caller != caller)
+                return QStringLiteral("recovery-unavailable");
+            auto recovery = std::exchange(recovery_, std::nullopt);
+            return QString::fromLatin1(legion::restoreSharedFanTargets(recovery->before, recovery->after));
+        });
+    }
+
     Q_SCRIPTABLE QString SetFanTarget(int point, int fan, int currentPwm, int temperature, int rpm)
     {
         if (point < 1 || point > 8 || fan < 0 || fan > 1 || currentPwm < 0 || currentPwm > 255
@@ -169,9 +183,21 @@ private:
         std::vector<legion::FanTarget> targets;
         for (qsizetype i = 0; i < fields.size(); i += width)
             targets.push_back({int(i / width + 1), 0, fields[i], fields[i + 1], fields[i + 2]});
+        const auto caller = calledFromDBus() ? message().service() : QString();
         return authorize(QStringLiteral("io.github.adharxhs.LegionConsole.set-fan-target"),
-                         [expectedTemperature, temperature, targets, spaced, firstTarget] {
-            return QString::fromLatin1(legion::setSharedFanCurve(expectedTemperature, temperature, targets, "/", spaced, firstTarget));
+                         [this, expectedTemperature, temperature, targets, spaced, firstTarget, caller] {
+            recovery_.reset();
+            std::vector<legion::FanCurvePoint> before;
+            const auto result = legion::setSharedFanCurve(expectedTemperature, temperature, targets, "/", spaced,
+                                                          firstTarget, &before);
+            if (result == "partial-application" && firstTarget) {
+                auto after = legion::readFanCurve();
+                if (legion::canRestoreSharedFanTargets(before, after)) {
+                    recovery_ = FanRecovery{caller, std::move(before), std::move(after)};
+                    return QStringLiteral("partial-recovery-available");
+                }
+            }
+            return QString::fromLatin1(result);
         });
     }
 
@@ -231,6 +257,12 @@ private:
         return {};
     }
 
+    struct FanRecovery {
+        QString caller;
+        std::vector<legion::FanCurvePoint> before;
+        std::vector<legion::FanCurvePoint> after;
+    };
+    std::optional<FanRecovery> recovery_;
     legion::Charging charging_;
     bool authorizing_ = false;
 };

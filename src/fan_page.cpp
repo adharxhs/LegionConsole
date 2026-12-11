@@ -66,6 +66,10 @@ QString fanMessage(const QString &status)
         return tr("Authorization was denied or cancelled.");
     if (status == "busy")
         return tr("Another hardware change is in progress.");
+    if (status == "recovery-unavailable")
+        return tr("The original curve cannot be restored through the verified shared control.");
+    if (status == "partial-recovery-available")
+        return tr("Only part of the fan curve was applied. You can restore the previous targets.");
     if (status == "authorization-timeout")
         return tr("Authorization timed out.");
     if (status == "authorization-unavailable")
@@ -383,6 +387,10 @@ FanPage::FanPage(bool simulated, QWidget *parent) : QWidget(parent), simulated_(
     actions->addWidget(review_);
     discard_ = new QPushButton(tr("Discard edits"));
     actions->addWidget(discard_);
+    restore_ = new QPushButton(tr("Restore previous targets…"));
+    restore_->hide();
+    actions->addWidget(restore_);
+    connect(restore_, &QPushButton::clicked, this, &FanPage::restorePreviousCurve);
     actions->addStretch();
     pointLayout->addLayout(actions);
     connect(discard_, &QPushButton::clicked, this, [this] {
@@ -449,8 +457,11 @@ void FanPage::updateContext(const QString &profile, const QString &fanCondition)
 {
     if (profile_ == profile && fanCondition_ == fanCondition)
         return;
-    if (profile_ != profile)
-        reapplyPending_ = profile == "custom";
+    if (profile_ != profile) {
+        reapplyPending_ = !profile_.isEmpty() && profile == "custom";
+        if (profile != "custom")
+            restore_->hide();
+    }
     profile_ = profile;
     fanCondition_ = fanCondition;
     syncModeView();
@@ -576,6 +587,33 @@ void FanPage::showCurve(Reading reading)
         points_->setCurrentIndex(std::clamp(prior, 0, int(curve_.size()) - 1));
     rebuildFaders();
     showPoint();
+    if (!failedRequest_.empty()) {
+        QStringList differences;
+        if (failedRequest_.size() == curve_.size()) {
+            for (std::size_t i = 0; i < curve_.size(); ++i) {
+                const auto &requested = failedRequest_[i];
+                const auto &actual = curve_[i];
+                if (requested.upper[0] == actual.upper[0] && requested.upper[1] == actual.upper[1] &&
+                    requested.rpm == actual.rpm)
+                    continue;
+                const auto summary = [&](const legion::FanCurvePoint &step) {
+                    const auto reading = [](std::optional<int> value) {
+                        return value ? QString::number(*value) : QStringLiteral("—");
+                    };
+                    return tr("%1/%2 °C, %3/%4 RPM").arg(reading(step.upper[0]), reading(step.upper[1]),
+                                                       reading(step.rpm[0]), reading(step.rpm[1]));
+                };
+                differences << tr("Step %1 · requested %2 · read back %3")
+                    .arg(i + 1).arg(summary(requested), summary(actual));
+            }
+        } else {
+            differences << tr("The current fan table could not be compared with the request.");
+        }
+        if (!differences.isEmpty())
+            feedback_->setText(feedback_->text() + '\n' + differences.join('\n'));
+        failedRequest_.clear();
+    }
+    restore_->setEnabled(capability_ == "available" && !writing_);
     reapplySavedCurve();
 }
 
@@ -805,6 +843,11 @@ void FanPage::reapplySavedCurve()
     reapplyPending_ = false;
     if (!settings_->contains("fans/customTemperature"))
         return;
+    if (settings_->contains("fans/customTerminalCelsius") &&
+        (curve_.empty() || curve_.back().upper[0] != settings_->value("fans/customTerminalCelsius").toInt())) {
+        feedback_->setText(tr("The saved curve does not match the current firmware temperature ceiling."));
+        return;
+    }
     QList<int> speeds;
     for (const auto &value : settings_->value("fans/customSpeeds").toList())
         speeds << value.toInt();
@@ -812,6 +855,29 @@ void FanPage::reapplySavedCurve()
         ? std::optional{settings_->value("fans/customFirstRpm").toInt()} : std::nullopt;
     applySharedCurve(settings_->value("fans/customTemperature").toInt(), speeds, false,
                      settings_->value("fans/customSpacedSteps", false).toBool(), firstRpm);
+}
+
+void FanPage::restorePreviousCurve()
+{
+    if (writing_ || capability_ != "available" || !restore_->isVisible() ||
+        QMessageBox::question(this, tr("Restore previous fan targets"),
+            tr("Restore the RPM targets that were active before the failed write?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes ||
+        writing_ || capability_ != "available" || !restore_->isVisible())
+        return;
+    writing_ = true;
+    restore_->hide();
+    showPoint();
+    auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(
+        fanCall(QStringLiteral("RestorePreviousFanCurve")), 30000), this);
+    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call] {
+        const QDBusPendingReply<QString> reply = *call;
+        call->deleteLater();
+        writing_ = false;
+        const auto result = reply.isError() ? QStringLiteral("unknown-outcome") : reply.value();
+        feedback_->setText(result == "confirmed" ? tr("Previous fan targets restored and verified.") : fanMessage(result));
+        loadCurve();
+    });
 }
 
 void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced,
@@ -831,6 +897,25 @@ void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool s
         fields << *point.pwm[0] << *point.upper[0] << speeds[i];
         savedSpeeds << speeds[i];
     }
+    auto requested = curve_;
+    const auto temperatures = spaced ? legion::sharedFanTemperatures(curve_, temperature) : std::vector<int>{};
+    for (std::size_t i = 0; i < requested.size(); ++i) {
+        auto &step = requested[i];
+        if (!temperatures.empty() && i + 1 < requested.size())
+            step.upper[0] = step.upper[1] = temperatures[i];
+        else if (!spaced && i == 0)
+            step.upper[0] = step.upper[1] = temperature;
+        auto rpm = step.rpm[0];
+        if (i == 0 && firstRpm)
+            rpm = firstRpm;
+        else if (i > 0 && i + 1 < requested.size())
+            rpm = speeds[qsizetype(i - 1)];
+        if (!temperatures.empty() && temperatures[i] == temperatures.back())
+            rpm = legion::loqStockFanCeilings[0];
+        step.rpm.fill(rpm);
+    }
+    const auto terminal = curve_.back().upper[0];
+    restore_->hide();
     writing_ = true;
     firstTemperature_->setEnabled(false);
     showPoint();
@@ -843,16 +928,23 @@ void FanPage::applySharedCurve(int temperature, const QList<int> &speeds, bool s
     arguments << QVariant::fromValue(fields);
     message.setArguments(arguments);
     auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 30000), this);
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, save, spaced, temperature, savedSpeeds, firstRpm] {
+    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, save, spaced, temperature, savedSpeeds, firstRpm, terminal, requested = std::move(requested)] {
         const QDBusPendingReply<QString> reply = *call;
         call->deleteLater();
         writing_ = false;
         reload_ = false;
         const auto result = reply.isError() ? QStringLiteral("unknown-outcome") : reply.value();
+        if (result == "partial-application" || result == "partial-recovery-available" || result == "unknown-outcome")
+            failedRequest_ = std::move(requested);
+        restore_->setVisible(result == "partial-recovery-available" && profile_ == "custom");
         if (result == "confirmed" && save && settings_) {
             settings_->setValue("fans/customTemperature", temperature);
             settings_->setValue("fans/customSpeeds", savedSpeeds);
             settings_->setValue("fans/customSpacedSteps", spaced);
+            if (terminal)
+                settings_->setValue("fans/customTerminalCelsius", *terminal);
+            else
+                settings_->remove("fans/customTerminalCelsius");
             if (firstRpm)
                 settings_->setValue("fans/customFirstRpm", *firstRpm);
             else

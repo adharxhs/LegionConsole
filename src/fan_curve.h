@@ -14,6 +14,7 @@ struct FanCurvePoint {
     std::array<std::optional<int>, 3> upper;
     std::array<std::optional<int>, 3> lower;
     std::array<std::optional<int>, 2> rpm{};
+    bool operator==(const FanCurvePoint &) const = default;
 };
 
 inline constexpr std::array loqStockFanCeilings{4200, 4500};
@@ -34,7 +35,14 @@ std::vector<int> sharedFanTemperatures(const std::vector<FanCurvePoint> &points,
 std::string_view setSharedFanCurve(int expectedTemperature, int temperature,
                                    const std::vector<FanTarget> &targets,
                                    const std::filesystem::path &root = "/", bool spaced = false,
-                                   std::optional<FanTarget> firstTarget = {});
+                                   std::optional<FanTarget> firstTarget = {},
+                                   std::vector<FanCurvePoint> *original = nullptr,
+                                   const std::vector<FanCurvePoint> *expectedCurrent = nullptr);
+bool canRestoreSharedFanTargets(const std::vector<FanCurvePoint> &original,
+                                const std::vector<FanCurvePoint> &current);
+std::string_view restoreSharedFanTargets(const std::vector<FanCurvePoint> &original,
+                                         const std::vector<FanCurvePoint> &current,
+                                         const std::filesystem::path &root = "/");
 std::string_view setFanTarget(const FanTarget &target, const std::filesystem::path &root = "/");
 
 std::array<std::optional<int>, 2> fanCurveCeilings(const std::vector<FanCurvePoint> &points);

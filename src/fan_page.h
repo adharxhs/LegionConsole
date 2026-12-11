@@ -48,6 +48,7 @@ private:
     void applySharedCurve(int temperature, const QList<int> &speeds, bool save, bool spaced,
                           std::optional<int> firstRpm = {});
     void reapplySavedCurve();
+    void restorePreviousCurve();
 
     bool simulated_;
     bool reapplyPending_ = false;
@@ -66,6 +67,8 @@ private:
     QWidget *pointDetails_;
     QLabel *status_;
     QLabel *feedback_;
+    QPushButton *restore_;
+    std::vector<legion::FanCurvePoint> failedRequest_;
     QHBoxLayout *faderLayout_;
     std::vector<QSlider *> faders_;
     std::vector<QLabel *> targets_;

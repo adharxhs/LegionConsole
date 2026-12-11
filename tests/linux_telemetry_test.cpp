@@ -335,6 +335,15 @@ private slots:
         const auto firstEdited = legion::readFanCurve(path);
         QCOMPARE(firstEdited[0].rpm[0], std::optional(2000));
         QCOMPARE(firstEdited[0].rpm[1], std::optional(2000));
+        QVERIFY(legion::canRestoreSharedFanTargets(raised, firstEdited));
+        auto changedThreshold = firstEdited;
+        changedThreshold[0].upper[0] = 46;
+        QVERIFY(!legion::canRestoreSharedFanTargets(raised, changedThreshold));
+        set(hwmon + "pwm2_auto_point1_pwm", "86\n");
+        QCOMPARE(legion::restoreSharedFanTargets(raised, firstEdited, path), "curve-changed");
+        const auto partiallyApplied = legion::readFanCurve(path);
+        QCOMPARE(legion::restoreSharedFanTargets(raised, partiallyApplied, path), "confirmed");
+        QCOMPARE(legion::readFanCurve(path), raised);
         set(platform + "fan_fullspeed", "1\n");
         QCOMPARE(legion::setFanTarget(target, path), "fan-override");
         set(platform + "fan_fullspeed", "0\n");
